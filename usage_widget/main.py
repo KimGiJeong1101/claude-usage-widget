@@ -120,6 +120,17 @@ _LIMIT_ALERT_THRESHOLDS = (80, 90)
 # 반복될 수 있다.
 _limit_alert_levels: dict = {}
 
+# 이만큼 이상 썼던 한도가 리셋되면 알린다. 거의 안 쓴 채로 리셋되는 한도까지
+# 알리면 5시간마다 알림이 떠서 귀찮기만 하다.
+_RESET_ALERT_MIN_PERCENT = 80
+# 퍼센트가 이만큼 이상 떨어지면 리셋으로 본다. 한 구간 안에서 사용량은 줄지
+# 않지만, 반올림 등으로 1~2%p 흔들릴 가능성을 배제할 수 없어 여유를 둔다.
+# 실제 리셋은 0% 근처로 떨어진다.
+_RESET_DROP = 20
+# (한도 종류, 모델) -> 직전 갱신 때의 퍼센트. 계정이 바뀌면 비운다(다른
+# 계정의 낮은 사용량을 리셋으로 착각하지 않게).
+_last_limit_percents: dict = {}
+
 # 마지막 기록 저장이 실패했으면 그 이유. 팝업이 예측·하루별 막대 자리에
 # "기록 없음" 대신 "기록을 저장하지 못함"을 보여 줄 때 쓴다.
 _history_error: Optional[str] = None
@@ -174,6 +185,31 @@ def _notify_limit_thresholds(icon: pystray.Icon, usage: UsageData) -> None:
                         reset=reset_status_text(limit.resets_at, lang),
                     ),
                     i18n.t("notify.limit_title", lang, percent=limit.percent),
+                )
+    except Exception:
+        pass
+
+
+def _notify_limit_resets(icon: pystray.Icon, usage: UsageData) -> None:
+    """80% 이상 썼던 한도가 리셋됐으면 알린다. 한도에 막혀 기다리던 사람이
+    팝업을 계속 열어 보지 않아도 다시 쓸 수 있게 된 걸 알 수 있게 하려는 것이다.
+    _notify_limit_thresholds와 같은 이유로, 여기서 나는 예외는 삼킨다."""
+    try:
+        config = Config.load()
+        lang = config.language
+        for limit in usage.limits:
+            key = (limit.kind, limit.model)
+            previous = _last_limit_percents.get(key)
+            _last_limit_percents[key] = limit.percent
+            if (
+                config.reset_alert_enabled
+                and previous is not None
+                and previous >= _RESET_ALERT_MIN_PERCENT
+                and previous - limit.percent >= _RESET_DROP
+            ):
+                icon.notify(
+                    i18n.t("notify.reset_msg", lang),
+                    i18n.t("notify.reset_title", lang, label=limit_label(limit, lang)),
                 )
     except Exception:
         pass
@@ -246,6 +282,7 @@ def _refresh_loop(icon: pystray.Icon) -> None:
                     push_usage_update(_latest_usage)
                     _record_history(_latest_usage)
                     _notify_limit_thresholds(icon, _latest_usage)
+                    _notify_limit_resets(icon, _latest_usage)
                     _retry_account_info_if_missing()
                 except _LoginCancelledError as exc:
                     # 사용자가 재로그인 창을 닫았다 = 지금은 로그인할 생각이
@@ -298,6 +335,7 @@ def _manual_refresh(icon: pystray.Icon) -> Optional[UsageData]:
         push_usage_update(_latest_usage)
         _record_history(_latest_usage)
         _notify_limit_thresholds(icon, _latest_usage)
+        _notify_limit_resets(icon, _latest_usage)
         return _latest_usage
     except _LoginCancelledError as exc:
         _last_error = str(exc)
@@ -324,6 +362,7 @@ def _do_logout(icon: pystray.Icon) -> None:
     사용자 앞에 로그인 창을 띄울 수 있다."""
     global _logged_out, _account_info
     _logged_out = True
+    _last_limit_percents.clear()
     with browser_launch_lock:
         session_state_path().unlink(missing_ok=True)
     _account_info = None
@@ -345,6 +384,7 @@ def _do_switch_account(icon: pystray.Icon) -> None:
         # 기다리게 되고, 사용자가 이 로그인 창을 닫자마자 그쪽 창이 또
         # 뜬다. 로그인에 성공했을 때만 아래에서 다시 False로 푼다.
         _logged_out = True
+        _last_limit_percents.clear()
         # _do_logout과 같은 이유로, 삭제 자체도 락으로 감싼다(_do_logout의
         # 독스트링 참고).
         with browser_launch_lock:

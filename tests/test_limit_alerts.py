@@ -76,3 +76,72 @@ def test_popup_height_grows_with_limit_count():
     # 하단 "마지막 갱신" 줄이 생겨서 3개짜리는 예전(340px)보다 조금 커졌지만,
     # 평소처럼 한도가 2개면 여전히 예전 2개짜리 링 팝업보다 작아야 한다.
     assert _usage_popup_height(2) < 340, "한도 2개짜리 팝업이 예전 2개짜리(340px)보다 커졌다"
+
+
+# --- 리셋 알림: 80% 이상 썼던 한도가 리셋되면 한 번 알린다 ---
+
+@pytest.fixture
+def reset_state(monkeypatch):
+    from usage_widget.config import Config
+    monkeypatch.setattr(main, "_last_limit_percents", {})
+    settings = Config(language="ko")
+    # 실제 사용자 config.json의 값(알림 끔 등)에 테스트 결과가 흔들리지 않게 고정한다.
+    monkeypatch.setattr(main.Config, "load", classmethod(lambda cls: settings))
+    return settings
+
+
+def test_reset_alert_after_heavy_use(reset_state):
+    icon = _FakeIcon()
+    main._notify_limit_resets(icon, _usage(session=85, weekly_all=10))
+    main._notify_limit_resets(icon, _usage(session=3, weekly_all=10))
+    assert len(icon.notifications) == 1, "85%까지 쓴 세션이 리셋됐는데 알림이 없다"
+    assert "세션 (5시간)" in icon.notifications[0][0]
+
+    main._notify_limit_resets(icon, _usage(session=4, weekly_all=10))
+    assert len(icon.notifications) == 1, "같은 리셋에 알림이 두 번 떴다"
+
+
+def test_no_reset_alert_after_light_use(reset_state):
+    icon = _FakeIcon()
+    main._notify_limit_resets(icon, _usage(session=40, weekly_all=10))
+    main._notify_limit_resets(icon, _usage(session=3, weekly_all=10))
+    assert icon.notifications == [], "40%만 쓴 한도의 리셋까지 알렸다"
+
+
+def test_no_reset_alert_for_small_dip(reset_state):
+    icon = _FakeIcon()
+    main._notify_limit_resets(icon, _usage(session=88, weekly_all=10))
+    main._notify_limit_resets(icon, _usage(session=86, weekly_all=10))
+    assert icon.notifications == [], "2%p 흔들림을 리셋으로 봤다"
+
+
+def test_reset_alert_can_be_turned_off(reset_state):
+    reset_state.reset_alert_enabled = False
+    icon = _FakeIcon()
+    main._notify_limit_resets(icon, _usage(session=90, weekly_all=10))
+    main._notify_limit_resets(icon, _usage(session=0, weekly_all=10))
+    assert icon.notifications == [], "설정에서 껐는데 알림이 떴다"
+
+
+def test_first_refresh_never_alerts(reset_state):
+    icon = _FakeIcon()
+    main._notify_limit_resets(icon, _usage(session=0, weekly_all=0))
+    assert icon.notifications == [], "비교할 이전 값이 없는데 알렸다"
+
+
+def test_account_change_clears_reset_state(reset_state, monkeypatch):
+    # 90% 쓴 계정에서 로그아웃한 뒤 10% 쓴 계정으로 들어오면 리셋이 아니다.
+    icon = _FakeIcon()
+    main._notify_limit_resets(icon, _usage(session=90, weekly_all=10))
+    monkeypatch.setattr(main, "session_state_path", lambda: _NoFile())
+    monkeypatch.setattr(main, "_update_icon", lambda icon: None)
+    monkeypatch.setattr(main, "_logged_out", False)
+    monkeypatch.setattr(main, "_account_info", None)
+    main._do_logout(icon)
+    main._notify_limit_resets(icon, _usage(session=10, weekly_all=10))
+    assert icon.notifications == [], "계정이 바뀐 것을 리셋으로 알렸다"
+
+
+class _NoFile:
+    def unlink(self, missing_ok=False):
+        pass

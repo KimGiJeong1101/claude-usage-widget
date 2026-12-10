@@ -41,6 +41,8 @@ class Config:
     language: str = DEFAULT_LANGUAGE
     # "system"(Windows 앱 모드를 따라감) / "light" / "dark" -- 팝업 4개 공통.
     theme: str = DEFAULT_THEME
+    # 80% 이상 썼던 한도가 리셋되면 트레이 알림을 띄울지(main._notify_limit_resets).
+    reset_alert_enabled: bool = True
 
     @classmethod
     def load(cls) -> "Config":
