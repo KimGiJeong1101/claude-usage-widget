@@ -26,3 +26,8 @@ def session_state_path() -> Path:
     """로그인할 때 Playwright(브라우저 자동화 도구)가 저장해준 로그인 세션
     정보(쿠키 등)가 담긴 파일의 경로."""
     return data_dir() / "session_state.json"
+
+
+def usage_history_path() -> Path:
+    """사용량 기록(소진 예측·하루별 사용량용) SQLite 파일의 경로."""
+    return data_dir() / "usage_history.sqlite3"

@@ -32,11 +32,12 @@ from usage_widget import __version__, autostart, i18n, single_instance
 from usage_widget.auth import LOGIN_TIMEOUT_SECONDS, has_saved_session, login_and_save_session
 from usage_widget.config import DEFAULT_REFRESH_SECONDS, Config
 from usage_widget.fetcher import SessionExpiredError, UsageData, browser_launch_lock, fetch_account_info, fetch_usage
-from usage_widget.paths import session_state_path
+from usage_widget.paths import session_state_path, usage_history_path
 from usage_widget import self_update
 from usage_widget.self_update import apply_update, can_self_update, cleanup_stale_update_files
 from usage_widget.tray_icon import build_icon_image
 from usage_widget.update_check import RELEASES_URL, check_for_update
+from usage_widget.usage_history import UsageHistory
 from usage_widget.webui import (
     close_splash,
     init_gui,
@@ -118,6 +119,22 @@ _LIMIT_ALERT_THRESHOLDS = (80, 90)
 # 조금씩 달라져서, 그걸 키로 쓰면 같은 한도가 매번 새 한도로 보여 알림이
 # 반복될 수 있다.
 _limit_alert_levels: dict = {}
+
+# 마지막 기록 저장이 실패했으면 그 이유. 팝업이 예측·하루별 막대 자리에
+# "기록 없음" 대신 "기록을 저장하지 못함"을 보여 줄 때 쓴다.
+_history_error: Optional[str] = None
+
+
+def _record_history(usage: UsageData) -> None:
+    """받아 온 사용량을 기록에 쌓는다. 기록은 예측·그래프용 덤이라, 디스크
+    문제 등으로 저장이 실패해도 사용량 갱신 자체는 계속돼야 한다. 대신 실패
+    사실은 _history_error에 남겨 화면에서 구분할 수 있게 한다."""
+    global _history_error
+    try:
+        UsageHistory(usage_history_path()).record(usage)
+        _history_error = None
+    except Exception as exc:
+        _history_error = str(exc)
 
 
 def _notify_relogin_needed(icon: pystray.Icon) -> None:
@@ -227,6 +244,7 @@ def _refresh_loop(icon: pystray.Icon) -> None:
                     _latest_usage = _fetch_with_relogin(before_login=lambda: _notify_relogin_needed(icon))
                     _last_error = None
                     push_usage_update(_latest_usage)
+                    _record_history(_latest_usage)
                     _notify_limit_thresholds(icon, _latest_usage)
                     _retry_account_info_if_missing()
                 except _LoginCancelledError as exc:
@@ -278,6 +296,7 @@ def _manual_refresh(icon: pystray.Icon) -> Optional[UsageData]:
         _last_error = None
         _update_icon(icon)
         push_usage_update(_latest_usage)
+        _record_history(_latest_usage)
         _notify_limit_thresholds(icon, _latest_usage)
         return _latest_usage
     except _LoginCancelledError as exc:
@@ -343,6 +362,7 @@ def _do_switch_account(icon: pystray.Icon) -> None:
             _last_error = None
             _logged_out = False
             push_usage_update(_latest_usage)
+            _record_history(_latest_usage)
             _refresh_account_info()
         except Exception as exc:
             _last_error = str(exc)
@@ -786,6 +806,7 @@ def run() -> None:
         try:
             try:
                 _latest_usage = _initial_fetch(splash, on_first_failure=show_tray_while_waiting)
+                _record_history(_latest_usage)
                 _refresh_account_info()
             except _LoginCancelledError as exc:
                 # 사용자가 로그인 창을 닫았다. 예전에는 이걸 "실행 실패"로
