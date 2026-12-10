@@ -69,6 +69,9 @@ _logged_out = False  # 사용자가 명시적으로 "로그아웃"을 눌렀으�
 # 그 이후로는 "계정 변경"을 누르기 전까지, 사용량을 다시 가져오려는 시도도
 # 자동 재로그인 시도도 완전히 멈춘 채로 있는다. 사용자가 재로그인 창을
 # 그냥 닫아버린 경우와, 계정 전환이 진행 중인 동안에도 똑같이 True로 둔다.
+# 시작할 때 첫 조회가 실패해서 스플래시 대신 트레이를 먼저 띄워 두고 다시
+# 시도하는 동안 True. 이때는 보여줄 사용량(_latest_usage)이 아직 없다.
+_startup_waiting = False
 
 # _refresh_loop의 대기(sleep)를 중간에 깨우는 용도 -- 설정에서 갱신 주기를
 # 바꿨을 때, 예전 주기만큼의 대기가 다 끝날 때까지 기다리지 않고 바로 새
@@ -95,6 +98,10 @@ def _update_icon(icon: pystray.Icon) -> None:
     if _logged_out:
         icon.icon = build_icon_image(0, 0, style=config.tray_icon_style, logged_out=True)
         icon.title = f"{base} ({i18n.t('tray.tooltip_logged_out', lang)})"
+        return
+    if _startup_waiting:
+        icon.icon = build_icon_image(0, 0, style=config.tray_icon_style, logged_out=True)
+        icon.title = f"{base} ({i18n.t('tray.tooltip_connecting', lang)})"
         return
     icon.icon = build_icon_image(_latest_usage.session_percent, _latest_usage.week_percent, style=config.tray_icon_style)
     usage_text = i18n.t(
@@ -354,7 +361,21 @@ def _show_account_dialog(icon: pystray.Icon) -> None:
     )
 
 
+def _notify_still_connecting(icon: pystray.Icon) -> None:
+    """시작할 때 첫 조회를 다시 시도하는 동안 "열기"·"계정"을 누르면 부른다.
+    보여줄 사용량이 아직 없고, 이때 계정 전환·로그아웃이 끼어들면 시작
+    재시도가 세션 없음으로 실패해 앱이 꺼지므로 창 대신 알림만 띄운다."""
+    try:
+        lang = Config.load().language
+        icon.notify(i18n.t("notify.connecting_msg", lang), i18n.t("tray.tooltip_base", lang))
+    except Exception:
+        pass
+
+
 def _on_open(icon: pystray.Icon, item) -> None:
+    if _startup_waiting:
+        _notify_still_connecting(icon)
+        return
     if _logged_out:
         threading.Thread(target=lambda: _show_account_dialog(icon), daemon=True).start()
         return
@@ -388,6 +409,9 @@ def _on_settings(icon: pystray.Icon, item) -> None:
 
 
 def _on_switch_account(icon: pystray.Icon, item) -> None:
+    if _startup_waiting:
+        _notify_still_connecting(icon)
+        return
     threading.Thread(target=lambda: _show_account_dialog(icon), daemon=True).start()
 
 
@@ -649,9 +673,12 @@ def _notify_startup_failed(error: Exception) -> None:
     lang = Config.load().language
     root = tkinter.Tk()
     root.withdraw()
+    # 시작 재시도 동안엔 맨 위에 떠 있던 스플래시 대신 트레이만 있어서, 그대로
+    # 띄우면 이 창이 다른 창들 뒤에 숨어 앱이 멈춘 것처럼 보인다.
+    root.attributes("-topmost", True)
     try:
         messagebox.showerror(
-            i18n.t("startup.failed_title", lang), i18n.t("startup.failed_msg", lang, error=str(error))
+            i18n.t("startup.failed_title", lang), i18n.t("startup.failed_msg", lang, error=str(error)), parent=root
         )
     finally:
         root.destroy()
@@ -663,8 +690,12 @@ def _notify_startup_failed(error: Exception) -> None:
 _STARTUP_RETRY_DELAYS = (10, 20, 30, 60)
 
 
-def _initial_fetch(splash) -> UsageData:
-    """시작할 때 첫 사용량 조회. 저장된 세션이 없으면 로그인부터 한다."""
+def _initial_fetch(splash, on_first_failure: Optional[Callable[[], None]] = None) -> UsageData:
+    """시작할 때 첫 사용량 조회. 저장된 세션이 없으면 로그인부터 한다.
+
+    on_first_failure는 첫 시도가 실패해 다시 시도하기 직전에 한 번만 불린다
+    -- 재시도는 2분 넘게 걸릴 수 있어서, 그동안 스플래시를 계속 돌리지 않고
+    트레이를 먼저 띄우는 데 쓴다."""
     if not has_saved_session():
         # 이제 곧 로그인을 위한 진짜 Chrome 브라우저 창이 통째로
         # 뜰 예정이다 -- 그 밑에 작은 스플래시 화면이 계속 남아있을
@@ -691,6 +722,9 @@ def _initial_fetch(splash) -> UsageData:
             # 시도하면 로그인 창이 또 뜨므로 지금처럼 바로 넘긴다.
             raise
         except Exception:
+            if on_first_failure is not None:
+                on_first_failure()
+                on_first_failure = None
             time.sleep(delay)
     return fetch()
 
@@ -728,10 +762,30 @@ def run() -> None:
     splash = show_splash(lang)
 
     def bootstrap():
-        global _latest_usage, _logged_out, _last_error
+        global _latest_usage, _logged_out, _last_error, _startup_waiting
+        icon = pystray.Icon(
+            "claude-usage-widget",
+            build_icon_image(0, 0, style=Config.load().tray_icon_style, logged_out=True),
+            i18n.t("tray.tooltip_base", Config.load().language),
+            _build_menu(),
+        )
+        early_tray = False
+
+        def show_tray_while_waiting():
+            # 인터넷이 안 되는 등으로 첫 조회가 실패했다. 재시도가 끝날 때까지
+            # 스플래시를 돌리면 2분 넘게 화면을 가리므로, 스플래시는 닫고
+            # 회색 트레이 아이콘을 먼저 띄워 앱이 살아 있다는 것만 보여준다.
+            global _startup_waiting
+            nonlocal early_tray
+            _startup_waiting = True
+            early_tray = True
+            close_splash(splash)
+            _update_icon(icon)
+            threading.Thread(target=icon.run, kwargs={"setup": _announce_started}, daemon=True).start()
+
         try:
             try:
-                _latest_usage = _initial_fetch(splash)
+                _latest_usage = _initial_fetch(splash, on_first_failure=show_tray_while_waiting)
                 _refresh_account_info()
             except _LoginCancelledError as exc:
                 # 사용자가 로그인 창을 닫았다. 예전에는 이걸 "실행 실패"로
@@ -742,6 +796,8 @@ def run() -> None:
                 _last_error = str(exc)
         except Exception as exc:
             close_splash(splash)
+            if early_tray:
+                icon.stop()
             # 메시지 박스를 shutdown_gui()보다 반드시 먼저 불러야 한다 --
             # shutdown_gui()가 숨겨진 root 창을 없애버리면 메인 스레드의
             # run_gui_loop()가 바로 끝나면서 프로세스 전체가 종료되기
@@ -751,17 +807,17 @@ def run() -> None:
             shutdown_gui()
             raise
         close_splash(splash)
+        _startup_waiting = False
 
-        icon = pystray.Icon(
-            "claude-usage-widget",
-            build_icon_image(0, 0, style=Config.load().tray_icon_style, logged_out=True),
-            i18n.t("tray.tooltip_base", Config.load().language),
-            _build_menu(),
-        )
         # 실제 아이콘 이미지/툴팁은 로그아웃 상태까지 고려하는 _update_icon에
         # 맡긴다 (로그인 창을 닫고 시작한 경우엔 _latest_usage가 없다).
         _update_icon(icon)
-        _run_tray(icon)
+        if early_tray:
+            # 트레이는 연결을 기다리는 동안 이미 떠 있다 -- 갱신 루프만 시작한다.
+            threading.Thread(target=_refresh_loop, args=(icon,), daemon=True).start()
+            threading.Thread(target=_update_check_loop, args=(icon,), daemon=True).start()
+        else:
+            _run_tray(icon)
 
     threading.Thread(target=bootstrap, daemon=True).start()
     run_gui_loop()

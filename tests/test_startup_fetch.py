@@ -86,3 +86,56 @@ def test_closing_relogin_window_is_not_retried(monkeypatch, fresh_state):
     with pytest.raises(main._LoginCancelledError):
         main._initial_fetch(splash=None)
     assert len(login_calls) == 1, f"로그인 창이 {len(login_calls)}번 떴다"
+
+
+def test_first_failure_callback_runs_once(monkeypatch, fresh_state):
+    """첫 실패 때 한 번만 불려야 한다 -- 스플래시를 닫고 트레이를 먼저 띄우는
+    데 쓰므로, 실패할 때마다 불리면 트레이 아이콘이 여러 개 뜬다."""
+    usage = UsageData(session_percent=10, week_percent=20)
+    error = RuntimeError("net::ERR_INTERNET_DISCONNECTED")
+    fetch, _ = _fetch_sequence(error, error, error, usage)
+    monkeypatch.setattr(main, "has_saved_session", lambda: True)
+    monkeypatch.setattr(main, "fetch_usage", fetch)
+    first_failures = []
+
+    assert main._initial_fetch(splash=None, on_first_failure=lambda: first_failures.append(1)) is usage
+    assert len(first_failures) == 1
+
+
+def test_first_failure_callback_not_called_on_success(monkeypatch, fresh_state):
+    usage = UsageData(session_percent=10, week_percent=20)
+    monkeypatch.setattr(main, "has_saved_session", lambda: True)
+    monkeypatch.setattr(main, "fetch_usage", lambda: usage)
+    first_failures = []
+
+    main._initial_fetch(splash=None, on_first_failure=lambda: first_failures.append(1))
+    assert first_failures == []
+
+
+class _FakeIcon:
+    def __init__(self):
+        self.icon = None
+        self.title = None
+        self.notifications = []
+
+    def notify(self, message, title):
+        self.notifications.append(message)
+
+
+def test_waiting_tray_shows_connecting_without_usage(monkeypatch, fresh_state):
+    """연결을 기다리는 동안엔 사용량이 없다 -- 아이콘을 그리다 죽지 않고,
+    열기·계정 메뉴는 창 대신 알림만 띄워야 한다."""
+    monkeypatch.setattr(main, "_startup_waiting", True)
+    monkeypatch.setattr(main, "_latest_usage", None)
+    opened = []
+    monkeypatch.setattr(main, "show_usage_popup", lambda *a, **k: opened.append(1))
+    monkeypatch.setattr(main, "show_account_popup", lambda *a, **k: opened.append(1))
+    icon = _FakeIcon()
+
+    main._update_icon(icon)
+    main._on_open(icon, None)
+    main._on_switch_account(icon, None)
+
+    assert main.i18n.t("tray.tooltip_connecting", main.Config.load().language) in icon.title
+    assert len(icon.notifications) == 2
+    assert opened == []
