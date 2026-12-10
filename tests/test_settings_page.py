@@ -1,41 +1,76 @@
-"""설정 팝업(assets/web/settings.html)을 실제 브라우저(Playwright의 Chromium)로
-띄워서 화면 동작을 확인한다. pywebview 없이 돌리기 위해, Python 쪽 js_api 대신
+"""사용량 팝업(assets/web/usage.html) 안의 설정 화면을 실제 브라우저(Playwright의
+Chromium)로 띄워서 확인한다. pywebview 없이 돌리기 위해, Python 쪽 js_api 대신
 가짜 window.pywebview.api를 페이지보다 먼저 넣고 pywebviewready를 직접 일으킨다.
 
 Chromium이 필요하다: playwright install chromium
 """
 
+import json
 from pathlib import Path
 
 import pytest
 from playwright.sync_api import sync_playwright
 
-SETTINGS_PAGE = Path(__file__).parent.parent / "usage_widget" / "assets" / "web" / "settings.html"
+USAGE_PAGE = Path(__file__).parent.parent / "usage_widget" / "assets" / "web" / "usage.html"
 
-# window.__saveShouldFail이 true면 save()가 실패한다(예: 레지스트리 권한 문제).
+LIMITS = [
+    {"kind": "session", "label": "세션 (5시간)", "percent": 64, "reset_at": None},
+    {"kind": "weekly_all", "label": "주간 (전체)", "percent": 82, "reset_at": None},
+]
+
+
+def _initial(screen="settings", refresh_seconds=60, show_autostart=False):
+    return {
+        "limits": LIMITS,
+        "fetched_at": 0,
+        "glass": None,
+        "opacity": 70,
+        "language": "ko",
+        "theme": "light",
+        "refresh_failed": False,
+        "logged_out": False,
+        "screen": screen,
+        "account": {"email": "user@example.com", "name": "", "organization": ""},
+        "settings": {
+            "theme": "light",
+            "language": "ko",
+            "refresh_seconds": refresh_seconds,
+            "tray_icon_style": "donut",
+            "style_labels": {"donut": "도넛 게이지"},
+            "style_previews": {},
+            "language_options": {"ko": "한국어", "en": "English"},
+            "show_autostart": show_autostart,
+            "autostart_enabled": False,
+            "reset_alert_enabled": True,
+            "show_opacity": True,
+            "opacity": 70,
+        },
+    }
+
+
+# window.__saveShouldFail이 true면 save_settings()가 실패한다(예: 레지스트리 권한 문제).
+# window.__saveResult는 save_settings()가 돌려줄 값(언어를 바꿨을 때의 새 사용량 값).
 _FAKE_API = """
 window.__saveShouldFail = false;
+window.__saveResult = null;
 window.__saveCalls = 0;
+window.__closeCalls = 0;
+window.__opacityCalls = [];
 window.pywebview = {
   api: {
-    get_initial_data: async () => ({
-      theme: "light",
-      language: "ko",
-      refresh_seconds: 60,
-      tray_icon_style: "donut",
-      style_labels: { donut: "도넛 게이지" },
-      style_previews: {},
-      language_options: { ko: "한국어", en: "English" },
-      show_autostart: false,
-      autostart_enabled: false,
-    }),
-    save: async (payload) => {
+    get_initial_data: async () => ({ ...window.__initial, fetched_at: Date.now() - 60000 }),
+    save_settings: async (payload) => {
       window.__saveCalls += 1;
       window.__lastPayload = payload;
       if (window.__saveShouldFail) throw new Error("registry access denied");
+      return window.__saveResult;
     },
-    close: () => {},
+    preview_opacity: () => {},
+    set_opacity: (p) => window.__opacityCalls.push(p),
+    refresh: async () => null,
+    resize_height_by: () => {},
     resize_by: () => {},
+    close: () => { window.__closeCalls += 1; },
   },
 };
 """
@@ -49,36 +84,58 @@ def browser():
         browser.close()
 
 
-def _open_settings(browser, show_autostart=False):
-    page = browser.new_page()
-    fake_api = _FAKE_API
-    if show_autostart:  # Windows에서만 보이는 "PC 시작 시 자동 실행" 줄
-        fake_api = fake_api.replace("show_autostart: false", "show_autostart: true")
-    page.add_init_script(fake_api)
-    page.goto(SETTINGS_PAGE.as_uri())
-    page.evaluate("window.dispatchEvent(new Event('pywebviewready'))")
-    page.wait_for_function("document.querySelectorAll('#language-select option').length > 0")
-    return page
+@pytest.fixture
+def open_page(browser):
+    pages = []
+
+    def _open(initial):
+        page = browser.new_page(viewport={"width": 360, "height": 480})
+        page.add_init_script(f"window.__initial = {json.dumps(initial)};" + _FAKE_API)
+        page.goto(USAGE_PAGE.as_uri())
+        page.evaluate("window.dispatchEvent(new Event('pywebviewready'))")
+        page.wait_for_function("document.querySelectorAll('#language-select option').length > 0")
+        pages.append(page)
+        return page
+
+    yield _open
+    for page in pages:
+        page.close()
 
 
 @pytest.fixture
-def page(browser):
-    page = _open_settings(browser)
-    yield page
-    page.close()
-
-
-@pytest.fixture
-def page_with_autostart(browser):
-    page = _open_settings(browser, show_autostart=True)
-    yield page
-    page.close()
+def page(open_page):
+    return open_page(_initial())
 
 
 def _change_theme(page, theme):
     calls_before = page.evaluate("window.__saveCalls")
     page.select_option("#theme-select", theme)
     page.wait_for_function(f"window.__saveCalls > {calls_before}")
+
+
+def test_opens_on_settings_screen_when_asked(page):
+    assert page.locator("#scr-set").is_visible()
+    assert not page.locator("#scr-usage").is_visible()
+
+
+def test_gear_and_back_switch_screens(open_page):
+    page = open_page(_initial(screen="usage"))
+    assert page.locator("#scr-usage").is_visible()
+    page.click("#scr-usage .js-gear")
+    assert page.locator("#scr-set").is_visible()
+    page.click("#btn-back")
+    assert page.locator("#scr-usage").is_visible()
+
+
+def test_settings_screen_does_not_auto_close(page):
+    # 드롭다운 목록이 창 밖으로 펼쳐지면 마우스가 벗어난 것으로 잡힐 수 있다.
+    page.wait_for_timeout(350)
+    page.evaluate("document.dispatchEvent(new Event('mouseleave')); window.dispatchEvent(new Event('blur'))")
+    page.wait_for_timeout(350)
+    assert page.evaluate("window.__closeCalls") == 0
+    # 대신 닫기 버튼은 늘 보인다.
+    page.click("#scr-set .js-close-always")
+    assert page.evaluate("window.__closeCalls") == 1
 
 
 def test_failed_save_shows_failure_until_next_success(page):
@@ -108,20 +165,55 @@ def test_failure_message_follows_language_change(page):
     assert page.locator("#autosave-hint").text_content() == "Some changes couldn't be saved. Please try again."
 
 
-def test_huge_refresh_interval_is_capped_at_one_day(page):
-    # 파이썬(webui.py)도 1일로 막지만, 화면 숫자가 따로 놀지 않게 입력칸도 맞춘다.
-    page.fill("#interval", "5000000")
-    page.press("#interval", "Enter")
+def test_language_change_relabels_screen_and_repaints_usage(page):
+    page.evaluate(
+        "window.__saveResult = { limits: ["
+        "{kind: 'session', label: 'Session (5h)', percent: 64, reset_at: null},"
+        "{kind: 'weekly_all', label: 'Weekly (all)', percent: 82, reset_at: null}], fetched_at: Date.now() }"
+    )
+    page.select_option("#language-select", "en")
     page.wait_for_function("window.__saveCalls > 0")
+    assert page.locator("#scr-set .v2-title").inner_text() == "Settings"
+    assert page.locator("#interval-select option:checked").inner_text() == "1 min"
+    page.wait_for_function("document.querySelector('.ring-name').textContent === 'Session (5h)'")
 
-    assert page.input_value("#interval") == "86400"
-    assert page.evaluate("window.__lastPayload.refresh_seconds") == 86400
+
+def test_interval_is_chosen_from_list(page):
+    options = page.eval_on_selector_all("#interval-select option", "els => els.map(e => e.value)")
+    assert options == ["60", "300", "900", "1800", "3600"]
+    page.select_option("#interval-select", "900")
+    page.wait_for_function("window.__saveCalls > 0")
+    assert page.evaluate("window.__lastPayload.refresh_seconds") == 900
 
 
-def test_autostart_is_sent_only_when_its_switch_changes(page_with_autostart):
+def test_saved_custom_interval_is_kept_as_extra_option(open_page):
+    # 예전 숫자 입력칸에서 저장해 둔 값(예: 120초)이 목록에 없다고 바뀌면 안 된다.
+    page = open_page(_initial(refresh_seconds=120))
+    options = page.eval_on_selector_all("#interval-select option", "els => els.map(e => e.value)")
+    assert options == ["60", "120", "300", "900", "1800", "3600"]
+    assert page.input_value("#interval-select") == "120"
+    page = open_page(_initial(refresh_seconds=45))
+    assert page.locator("#interval-select option:checked").inner_text() == "45초"
+
+
+def test_reset_alert_switch_is_saved(page):
+    assert page.is_checked("#reset-alert")
+    page.click("#reset-alert")
+    page.wait_for_function("window.__saveCalls > 0")
+    assert page.evaluate("window.__lastPayload.reset_alert_enabled") is False
+
+
+def test_opacity_slider_saves_on_release(page):
+    assert page.locator("#opacity-row").is_visible()
+    page.eval_on_selector("#opacity", "el => { el.value = 50; el.dispatchEvent(new Event('input')); el.dispatchEvent(new Event('change')); }")
+    assert page.evaluate("window.__opacityCalls") == [50]
+    assert page.locator("#opacity-value").inner_text() == "50%"
+
+
+def test_autostart_is_sent_only_when_its_switch_changes(open_page):
     # 예전엔 테마만 바꿔도 자동 실행 값을 같이 보내서 레지스트리를 다시 썼다 -- 소스로
     # 실행 중인 개발 PC에서는 exe로 등록된 자동 실행이 python 명령으로 바뀌었다.
-    page = page_with_autostart
+    page = open_page(_initial(show_autostart=True))
     _change_theme(page, "dark")
     assert "autostart" not in page.evaluate("window.__lastPayload")
 
@@ -129,3 +221,7 @@ def test_autostart_is_sent_only_when_its_switch_changes(page_with_autostart):
     page.click("#autostart")
     page.wait_for_function(f"window.__saveCalls > {calls_before}")
     assert page.evaluate("window.__lastPayload.autostart") is True
+
+
+def test_autostart_row_hidden_where_unsupported(page):
+    assert not page.locator("#autostart-row").is_visible()

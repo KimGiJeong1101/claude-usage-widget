@@ -82,6 +82,10 @@ class UsageHistory:
             conn.close()
 
     def _samples(self, kind: str, model: Optional[str], since: datetime) -> List[Tuple[datetime, int, Optional[datetime]]]:
+        # 읽기만 하는 쪽(팝업)이 기록 파일을 새로 만들지 않게 한다. 아직 한 번도
+        # 저장하지 않았으면 기록이 없는 것과 같다.
+        if not self._path.exists():
+            return []
         conn = self._connect()
         try:
             cur = conn.execute(

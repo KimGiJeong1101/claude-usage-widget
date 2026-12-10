@@ -84,7 +84,7 @@ class LimitInfo:
 
 @dataclass
 class AccountInfo:
-    """계정 팝업에 보여줄 신원 정보. email만 필수로 보장된 값이고, name/
+    """계정 메뉴(사용량 팝업 제목 아래)에 보여줄 신원 정보. email만 필수로 보장된 값이고, name/
     organization은 계정 설정에 따라 없을 수도 있어서(예: 소속 조직 없이
     혼자 쓰는 개인 워크스페이스) 둘 다 Optional로 다룬다."""
 

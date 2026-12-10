@@ -47,8 +47,6 @@ from usage_widget.webui import (
     reset_status_text,
     run_gui_loop,
     shutdown_gui,
-    show_account_popup,
-    show_settings_popup,
     show_splash,
     show_usage_popup,
 )
@@ -243,7 +241,7 @@ def _fetch_with_relogin(before_login: Optional[Callable[[], None]] = None):
         if not login_and_save_session():
             raise _LoginCancelledError("login window closed before signing in")
         # 재로그인할 때 예전과 다른 계정으로 로그인했을 수도 있으니,
-        # 계정 팝업에 보여줄 이름/이메일/소속 조직도 같이 새로 가져온다.
+        # 계정 메뉴에 보여줄 이름/이메일/소속 조직도 같이 새로 가져온다.
         _refresh_account_info()
         return fetch_usage()
 
@@ -279,8 +277,8 @@ def _refresh_loop(icon: pystray.Icon) -> None:
                 try:
                     _latest_usage = _fetch_with_relogin(before_login=lambda: _notify_relogin_needed(icon))
                     _last_error = None
-                    push_usage_update(_latest_usage)
                     _record_history(_latest_usage)
+                    push_usage_update(_latest_usage, _history_error)
                     _notify_limit_thresholds(icon, _latest_usage)
                     _notify_limit_resets(icon, _latest_usage)
                     _retry_account_info_if_missing()
@@ -288,7 +286,7 @@ def _refresh_loop(icon: pystray.Icon) -> None:
                     # 사용자가 재로그인 창을 닫았다 = 지금은 로그인할 생각이
                     # 없다는 뜻이다. 다음 주기에 또 로그인 창을 띄우지 않고,
                     # "로그아웃"을 눌렀을 때와 같은 일시정지 상태로 넘어간다
-                    # (트레이 아이콘이 회색이 되고, 트레이 "계정" 메뉴에서
+                    # (트레이 아이콘이 회색이 되고, 팝업의 로그인 안내 화면에서
                     # 다시 로그인할 수 있다).
                     _last_error = str(exc)
                     _logged_out = True
@@ -324,7 +322,7 @@ def _manual_refresh(icon: pystray.Icon) -> Optional[UsageData]:
 
     로그아웃 상태에서는 아무것도 안 하고 None을 돌려준다 -- 고정해둔 사용량
     팝업이 로그아웃 뒤에도 열려있을 수 있는데, 거기서 새로고침을 누른다고
-    로그인 창이 뜨면 안 된다(다시 로그인하는 정식 경로는 "계정" 메뉴다)."""
+    로그인 창이 뜨면 안 된다(다시 로그인하는 정식 경로는 팝업의 로그인 버튼이다)."""
     global _latest_usage, _last_error, _logged_out
     if _logged_out:
         return None
@@ -332,8 +330,8 @@ def _manual_refresh(icon: pystray.Icon) -> Optional[UsageData]:
         _latest_usage = _fetch_with_relogin()
         _last_error = None
         _update_icon(icon)
-        push_usage_update(_latest_usage)
         _record_history(_latest_usage)
+        push_usage_update(_latest_usage, _history_error)
         _notify_limit_thresholds(icon, _latest_usage)
         _notify_limit_resets(icon, _latest_usage)
         return _latest_usage
@@ -401,8 +399,8 @@ def _do_switch_account(icon: pystray.Icon) -> None:
             _latest_usage = fetch_usage()
             _last_error = None
             _logged_out = False
-            push_usage_update(_latest_usage)
             _record_history(_latest_usage)
+            push_usage_update(_latest_usage, _history_error)
             _refresh_account_info()
         except Exception as exc:
             _last_error = str(exc)
@@ -412,19 +410,9 @@ def _do_switch_account(icon: pystray.Icon) -> None:
     threading.Thread(target=worker, daemon=True).start()
 
 
-def _show_account_dialog(icon: pystray.Icon) -> None:
-    show_account_popup(
-        _account_info,
-        _logged_out,
-        on_switch=lambda: _do_switch_account(icon),
-        on_logout=lambda: _do_logout(icon),
-    )
-
-
 def _notify_still_connecting(icon: pystray.Icon) -> None:
-    """시작할 때 첫 조회를 다시 시도하는 동안 "열기"·"계정"을 누르면 부른다.
-    보여줄 사용량이 아직 없고, 이때 계정 전환·로그아웃이 끼어들면 시작
-    재시도가 세션 없음으로 실패해 앱이 꺼지므로 창 대신 알림만 띄운다."""
+    """시작할 때 첫 조회를 다시 시도하는 동안 "열기"를 누르면 부른다. 보여줄
+    사용량이 아직 없어서 창 대신 알림만 띄운다."""
     try:
         lang = Config.load().language
         icon.notify(i18n.t("notify.connecting_msg", lang), i18n.t("tray.tooltip_base", lang))
@@ -432,47 +420,57 @@ def _notify_still_connecting(icon: pystray.Icon) -> None:
         pass
 
 
-def _on_open(icon: pystray.Icon, item) -> None:
-    if _startup_waiting:
-        _notify_still_connecting(icon)
-        return
-    if _logged_out:
-        threading.Thread(target=lambda: _show_account_dialog(icon), daemon=True).start()
-        return
+def _settings_saved(icon: pystray.Icon) -> None:
+    _update_icon(icon)
+    # _update_icon은 아이콘 이미지/툴팁만 다시 그려준다 -- 메뉴 항목
+    # 이름들(열기/설정/종료. 지금은 전부 언어에 따라 값이 바뀌는
+    # 함수 형태다)은 다음에 뭔가 다른 이유로 update_menu()가 불릴 때까지
+    # (예: 6시간마다 도는 업데이트 확인 루프) 다시 그려지지 않는다.
+    # 그래서 icon.update_menu()를 여기서 직접 한 번 더 불러줘야, 설정에서
+    # 언어를 바꿨을 때 "안 바뀐 것처럼 보이는" 문제가 안 생긴다.
+    icon.update_menu()
+    # 갱신 주기를 바꿨다면, 예전 주기로 걸어둔 대기가 끝날 때까지
+    # 기다리지 않고 바로 새 주기로 다시 시작하게 한다(예: 3600초에서
+    # 60초로 바꿨는데 최대 1시간 동안 반영이 안 되는 문제). 설정은 값이
+    # 바뀔 때마다 바로 저장하므로, 갱신 주기가 실제로 바뀐 경우에만 깨운다
+    # -- 안 그러면 테마/언어를 바꿀 때마다 사용량 조회가 한 번씩 더 돈다.
+    if Config.load().refresh_seconds != _current_refresh_interval:
+        _refresh_wakeup.set()
+
+
+def _open_popup(icon: pystray.Icon, screen: str) -> None:
+    """사용량 팝업을 연다. 설정·계정도 이 팝업 안에 있다. 로그아웃 상태면
+    사용량 대신 로그인 안내 화면이 보이고, 시작 연결을 기다리는 중(사용량
+    없음)이면 연결 대기 화면이 보인다.
+
+    시작 연결을 기다리는 동안에는 계정을 넘기지 않는다 -- 이때 계정 전환·
+    로그아웃이 끼어들면 시작 재시도가 세션 없음으로 실패해 앱이 꺼진다."""
     threading.Thread(
         target=lambda: show_usage_popup(
-            _latest_usage, on_refresh=lambda: _manual_refresh(icon), refresh_failed=_last_error is not None
+            _latest_usage,
+            on_refresh=lambda: _manual_refresh(icon),
+            refresh_failed=_last_error is not None,
+            history_error=_history_error,
+            logged_out=_logged_out,
+            account=None if _startup_waiting else _account_info,
+            on_switch=None if _startup_waiting else (lambda: _do_switch_account(icon)),
+            on_logout=None if _startup_waiting else (lambda: _do_logout(icon)),
+            on_saved=lambda: _settings_saved(icon),
+            screen=screen,
         ),
         daemon=True,
     ).start()
 
 
-def _on_settings(icon: pystray.Icon, item) -> None:
-    def on_saved():
-        _update_icon(icon)
-        # _update_icon은 아이콘 이미지/툴팁만 다시 그려준다 -- 메뉴 항목
-        # 이름들(열기/설정/계정/종료. 지금은 전부 언어에 따라 값이 바뀌는
-        # 함수 형태다)은 다음에 뭔가 다른 이유로 update_menu()가 불릴 때까지
-        # (예: 6시간마다 도는 업데이트 확인 루프) 다시 그려지지 않는다.
-        # 그래서 icon.update_menu()를 여기서 직접 한 번 더 불러줘야, 설정에서
-        # 언어를 바꿨을 때 "안 바뀐 것처럼 보이는" 문제가 안 생긴다.
-        icon.update_menu()
-        # 갱신 주기를 바꿨다면, 예전 주기로 걸어둔 대기가 끝날 때까지
-        # 기다리지 않고 바로 새 주기로 다시 시작하게 한다(예: 3600초에서
-        # 60초로 바꿨는데 최대 1시간 동안 반영이 안 되는 문제). 설정 창은 값이
-        # 바뀔 때마다 바로 저장하므로, 갱신 주기가 실제로 바뀐 경우에만 깨운다
-        # -- 안 그러면 테마/언어를 바꿀 때마다 사용량 조회가 한 번씩 더 돈다.
-        if Config.load().refresh_seconds != _current_refresh_interval:
-            _refresh_wakeup.set()
-
-    threading.Thread(target=lambda: show_settings_popup(on_saved=on_saved), daemon=True).start()
-
-
-def _on_switch_account(icon: pystray.Icon, item) -> None:
+def _on_open(icon: pystray.Icon, item) -> None:
     if _startup_waiting:
         _notify_still_connecting(icon)
         return
-    threading.Thread(target=lambda: _show_account_dialog(icon), daemon=True).start()
+    _open_popup(icon, "usage")
+
+
+def _on_settings(icon: pystray.Icon, item) -> None:
+    _open_popup(icon, "settings")
 
 
 def _on_quit(icon: pystray.Icon, item) -> None:
@@ -679,7 +677,6 @@ def _build_menu() -> pystray.Menu:
     return pystray.Menu(
         pystray.MenuItem(lambda item: i18n.t("tray.open", Config.load().language), _on_open, default=True),
         pystray.MenuItem(lambda item: i18n.t("tray.settings", Config.load().language), _on_settings),
-        pystray.MenuItem(lambda item: i18n.t("tray.account", Config.load().language), _on_switch_account),
         pystray.Menu.SEPARATOR,
         pystray.MenuItem(_update_menu_text, _on_update_click, enabled=_update_menu_enabled),
         pystray.Menu.SEPARATOR,
@@ -852,7 +849,7 @@ def run() -> None:
                 # 사용자가 로그인 창을 닫았다. 예전에는 이걸 "실행 실패"로
                 # 보고 에러 메시지와 함께 앱을 종료했는데, 사용자가 스스로
                 # 닫은 것이니 실패가 아니다 -- 대신 로그아웃(일시정지) 상태로
-                # 트레이에 띄워두고, 원할 때 "계정" 메뉴에서 로그인하게 한다.
+                # 트레이에 띄워두고, 원할 때 팝업의 로그인 버튼으로 로그인하게 한다.
                 _logged_out = True
                 _last_error = str(exc)
         except Exception as exc:

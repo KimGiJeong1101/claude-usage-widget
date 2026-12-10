@@ -40,6 +40,8 @@
      원래 노랑도 잘 보여서 그대로 씀). */
   --yellow-text: #c4860c;
   --red: #ef4444;
+  --orange: #ea580c;
+  --panel-rgb: 250, 250, 252;
   --radius: 20px;
   color-scheme: light;
 }
@@ -62,6 +64,8 @@
   --hover-soft: rgba(255, 255, 255, 0.05);
   --card-shadow: rgba(0, 0, 0, 0.25);
   --yellow-text: var(--yellow);
+  --orange: #fb923c;
+  --panel-rgb: 30, 31, 35;
   color-scheme: dark;
 }
 @media (prefers-color-scheme: dark) {
@@ -77,6 +81,8 @@
     --hover-soft: rgba(255, 255, 255, 0.05);
     --card-shadow: rgba(0, 0, 0, 0.25);
     --yellow-text: var(--yellow);
+    --orange: #fb923c;
+    --panel-rgb: 30, 31, 35;
     color-scheme: dark;
   }
 }
@@ -357,4 +363,90 @@ select {
 .resize-grip svg {
   width: 100%;
   height: 100%;
+}
+
+/* ---- 새 디자인(v2): 숫자 중심 구성 + 반투명 유리 ----
+   <html class="v2">인 화면만 이 규칙을 쓴다. 팝업을 하나씩 새 디자인으로
+   옮기는 동안 아직 안 옮긴 화면(예전 규칙)과 섞이지 않게 하려는 것이다.
+
+   유리 창(<html class="glass ...">)은 창 뒤를 OS가 흐리게 비춰 주고(webui.py의
+   _apply_glass), 여기서는 그 위에 반투명 바탕만 깐다. 진하기(--panel-alpha)는
+   설정의 투명도 값으로 정한다. 유리를 못 쓰는 환경(macOS, 오래된 Windows)은
+   예전처럼 불투명한 바탕이다. */
+html.v2 {
+  --panel-alpha: 1;
+}
+html.v2 .panel {
+  background: rgba(var(--panel-rgb), var(--panel-alpha));
+}
+html.v2 .panel::before {
+  display: none;
+}
+html.v2.glass .panel {
+  border-color: rgba(255, 255, 255, 0.35);
+}
+:root[data-theme="dark"].v2.glass .panel {
+  border-color: rgba(255, 255, 255, 0.10);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]).v2.glass .panel {
+    border-color: rgba(255, 255, 255, 0.10);
+  }
+}
+/* Windows 10은 아크릴 흐림이 창을 네모로 칠해서 모서리를 각지게 둔다.
+   Windows 11은 OS가 둥글게 그려 주는 모서리(약 8px)에 맞춘다. */
+html.v2.glass-square {
+  --radius: 0px;
+}
+html.v2.glass-round {
+  --radius: 8px;
+}
+html.v2 .v2-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 10px 4px 18px;
+  flex: none;
+}
+html.v2 .v2-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+html.v2 .v2-btn {
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  cursor: pointer;
+  flex: none;
+}
+html.v2 .v2-btn:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+html.v2 .v2-btn svg {
+  width: 16px;
+  height: 16px;
+}
+html.v2 .v2-link {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  font: inherit;
+  color: var(--accent);
+  cursor: pointer;
+}
+html.v2 .v2-link:hover {
+  text-decoration: underline;
 }

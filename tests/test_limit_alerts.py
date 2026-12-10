@@ -72,10 +72,11 @@ def test_limit_labels():
 
 
 def test_popup_height_grows_with_limit_count():
-    assert _usage_popup_height(3) - _usage_popup_height(2) == _usage_popup_height(2) - _usage_popup_height(1)
-    # 하단 "마지막 갱신" 줄이 생겨서 3개짜리는 예전(340px)보다 조금 커졌지만,
-    # 평소처럼 한도가 2개면 여전히 예전 2개짜리 링 팝업보다 작아야 한다.
-    assert _usage_popup_height(2) < 340, "한도 2개짜리 팝업이 예전 2개짜리(340px)보다 커졌다"
+    # 세션·주간(전체)은 원형 게이지 두 개로 한 줄에 그리므로 2개까지는 높이가
+    # 같고, 그 뒤 한도(모델 전용 주간 등)는 막대 줄 하나씩 일정하게 늘어난다.
+    assert _usage_popup_height(1) == _usage_popup_height(2)
+    assert _usage_popup_height(3) > _usage_popup_height(2)
+    assert _usage_popup_height(4) - _usage_popup_height(3) == _usage_popup_height(3) - _usage_popup_height(2)
 
 
 # --- 리셋 알림: 80% 이상 썼던 한도가 리셋되면 한 번 알린다 ---

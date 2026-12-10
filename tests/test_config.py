@@ -70,7 +70,7 @@ def test_settings_api_save_does_not_clobber_concurrently_saved_field(tmp_path, m
 
     # 설정 팝업을 연 시점의 스냅샷
     snapshot = config_mod.Config.load()
-    api = webui._SettingsApi(snapshot, on_saved=None, close_fn=lambda: None, resize_fn=lambda dw, dh: None)
+    api = webui._SettingsApi(snapshot, on_saved=None)
 
     # 그 사이 사용량 팝업에서 투명도를 바꿔서 즉시 저장
     # (webui._UsageApi.set_opacity()가 실제로 하는 것과 동일한 패턴)
@@ -139,7 +139,7 @@ def test_settings_save_without_autostart_value_does_not_touch_registry(tmp_path,
     monkeypatch.setattr(webui.autostart, "enable", lambda: calls.append("enable"))
     monkeypatch.setattr(webui.autostart, "disable", lambda: calls.append("disable"))
 
-    api = webui._SettingsApi(config_mod.Config.load(), on_saved=None, close_fn=lambda: None, resize_fn=lambda dw, dh: None)
+    api = webui._SettingsApi(config_mod.Config.load(), on_saved=None)
     api.save({"theme": "dark", "language": "ko", "tray_icon_style": "donut", "refresh_seconds": 60})
     assert calls == [], "자동 실행 값이 없는 저장인데 레지스트리를 건드렸다"
     assert config_mod.Config.load().theme == "dark"
@@ -157,6 +157,6 @@ def test_settings_save_caps_refresh_interval_at_one_day(tmp_path, monkeypatch):
     monkeypatch.setattr(webui, "_IS_WINDOWS", False)
     monkeypatch.setattr(webui, "_push_theme_to_open_popups", lambda theme: None)
 
-    api = webui._SettingsApi(config_mod.Config.load(), on_saved=None, close_fn=lambda: None, resize_fn=lambda dw, dh: None)
+    api = webui._SettingsApi(config_mod.Config.load(), on_saved=None)
     api.save({"refresh_seconds": 5000000})
     assert config_mod.Config.load().refresh_seconds == 86400

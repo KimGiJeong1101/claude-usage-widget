@@ -1,135 +1,312 @@
 <!DOCTYPE html>
-<html lang="ko">
+<html lang="ko" class="v2">
 <head>
 <meta charset="UTF-8">
 <link rel="stylesheet" href="common.css">
 <script src="common.js"></script>
 <script src="i18n.js"></script>
 <style>
-  /* 한도 개수가 계정마다 다르고(2~3개 이상) 창 높이도 그 개수에 맞춰
-     정해지기 때문에(webui.py의 _usage_popup_height), 예전의 80px 링 게이지
-     카드 대신 "이름 / 퍼센트 / 얇은 막대 / 리셋 시각"을 한 줄씩 쌓는 형태다.
-     줄의 패딩/글자 크기를 바꾸면 _USAGE_POPUP_ROW_HEIGHT도 같이 맞춰야 한다.
-     flex: 1 0 auto -- 리사이즈 손잡이로 창을 키우면 줄들이 남는 공간을 나눠
-     가지며 늘어나서, 아래쪽에 빈 공간만 덩그러니 남지 않는다. */
-  .body { gap: 8px; padding-top: 8px; padding-bottom: 10px; }
-  .limit-row {
-    flex: 1 0 auto;
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
-    gap: 6px;
-    padding: 10px 14px;
-    border-left: 3px solid var(--severity, var(--card-border));
-    transition: border-color 0.3s ease;
+  /* 숫자 중심 구성: 세션·주간(전체)은 원형 게이지 두 개로 크게, 나머지 한도
+     (모델 전용 주간 등)는 막대 줄로, 그 아래 "예상" 칸과 이번 주 하루별 막대.
+     높이는 내용에 맞춰 창이 뜬 뒤 fitWindowToContent()가 맞춘다. 줄 높이를
+     크게 바꾸면 webui.py의 _USAGE_POPUP_*_HEIGHT(처음 열 때의 짐작값)도 맞춘다. */
+  .content { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; padding-bottom: 6px; }
+  .content::-webkit-scrollbar { width: 6px; }
+  .content::-webkit-scrollbar-thumb { background: var(--card-border); border-radius: 3px; }
+
+  .rings { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 10px 18px 14px; }
+  .rings:empty { display: none; }
+  .ring { display: flex; flex-direction: column; align-items: center; gap: 8px; min-width: 0; }
+  .ring-box { position: relative; width: 104px; height: 104px; }
+  .ring-box svg { display: block; }
+  .ring-track { stroke: var(--track); }
+  .ring-fill { stroke: var(--severity, var(--accent)); transition: stroke-dasharray 0.7s cubic-bezier(0.22, 1, 0.36, 1), stroke 0.3s ease; }
+  .ring-num {
+    position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    font-size: 26px; font-weight: 700; letter-spacing: -0.5px; font-variant-numeric: tabular-nums;
+    color: var(--severity, var(--accent));
   }
-  .limit-top { display: flex; align-items: baseline; gap: 6px; }
-  .limit-label {
-    font-size: 13px;
-    font-weight: 600;
-    letter-spacing: -0.1px;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    min-width: 0;
+  .ring-name { font-size: 13px; font-weight: 600; text-align: center; }
+  .ring-reset { font-size: 11px; color: var(--muted); text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+
+  .rows { display: flex; flex-direction: column; }
+  .row { margin: 0 18px; padding: 10px 0; border-top: 1px solid var(--card-border); display: flex; flex-direction: column; gap: 6px; }
+  .row-top { display: flex; align-items: baseline; gap: 6px; }
+  .row-label { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .row-percent { margin-left: auto; flex: none; font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--severity, var(--accent)); }
+  .bar { height: 6px; border-radius: 3px; background: var(--track); overflow: hidden; }
+  .bar-fill { height: 100%; width: 0; border-radius: 3px; background: var(--severity, var(--accent)); transition: width 0.7s cubic-bezier(0.22, 1, 0.36, 1), background 0.3s ease; }
+  .row-reset { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  .forecast {
+    margin: 6px 18px 0; padding: 10px 14px; border-radius: 10px;
+    background: color-mix(in srgb, var(--orange) 10%, transparent);
+    display: flex; flex-direction: column; gap: 2px;
   }
-  .limit-percent {
-    margin-left: auto;
-    flex: none;
-    font-size: 15px;
-    font-weight: 700;
-    letter-spacing: -0.3px;
-    /* 70% 이상이면 숫자도 막대와 같은 경고색으로 -- 위험한 한도가 한눈에
-       들어오게. 노랑은 글자로 쓰면 흐려서 글자 전용 진한 노랑(--yellow-text). */
-    color: var(--severity-text, var(--text));
-    transition: color 0.3s ease;
+  .forecast[hidden] { display: none; }
+  .fc-tag { font-size: 11px; font-weight: 600; color: var(--orange); }
+  .fc-main { font-size: 13px; font-weight: 600; }
+  .fc-sub { font-size: 11px; color: var(--muted); }
+
+  .chart { padding: 14px 18px 0; display: flex; flex-direction: column; gap: 8px; }
+  .chart-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 12px; font-weight: 500; }
+  .chart-head .unit { font-size: 11px; font-weight: 400; color: var(--muted); }
+  .bars { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; align-items: end; height: 64px; }
+  .bars div { border-radius: 4px 4px 2px 2px; background: color-mix(in srgb, var(--accent) 28%, transparent); min-height: 2px; }
+  .bars div.today { background: var(--accent); }
+  /* 기록이 없는 날: 0%처럼 보이지 않게 점선 칸으로 둔다. */
+  .bars div.none { background: transparent; border: 1px dashed var(--card-border); height: 6px; }
+  .days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; text-align: center; font-size: 11px; color: var(--muted); }
+  .chart-note { font-size: 11px; color: var(--muted); line-height: 1.5; }
+  .chart-note.failed { color: var(--orange); }
+  .chart-note[hidden] { display: none; }
+
+  /* 아래 줄: "1분 전 갱신 · 새로고침". 실패하면 "갱신 실패 · 3분 전 값 [다시 시도]". */
+  .foot { flex: none; display: flex; align-items: center; gap: 4px 6px; flex-wrap: wrap; padding: 6px 18px 12px; font-size: 11px; color: var(--muted); }
+  .foot.failed .foot-text { color: var(--orange); font-weight: 600; }
+  .retry { font: inherit; font-weight: 600; border: 1px solid var(--card-border); border-radius: 6px; padding: 3px 8px; background: transparent; color: var(--accent); cursor: pointer; }
+  .retry[hidden], html.v2 .v2-btn[hidden], #btn-refresh[hidden] { display: none; }
+  .js-pin.pinned { color: var(--accent); }
+  .foot .gear { margin-left: auto; width: 26px; height: 26px; }
+  .foot .gear svg { width: 15px; height: 15px; }
+
+  /* 한 창 안에서 바꿔 보여 주는 화면 세 개: 사용량 / 설정 / 로그인 안내.
+     각 화면은 머리줄, 스크롤되는 본문(.scr-body), 아래 줄로 이뤄진다. */
+  .screen { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+  .screen[hidden] { display: none; }
+
+  /* 제목 아래 계정 이메일. 누르면 계정 메뉴가 열린다. */
+  .v2-head { position: relative; }
+  .title-2 { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  .who {
+    align-self: flex-start; max-width: 100%; display: flex; align-items: center; gap: 2px;
+    border: 0; background: transparent; padding: 0; font: inherit; font-size: 11px; color: var(--muted); cursor: pointer;
   }
-  .limit-bar { height: 6px; border-radius: 3px; background: var(--track); overflow: hidden; }
-  .limit-bar-fill {
-    height: 100%;
-    width: 0;
-    border-radius: 3px;
-    background: var(--severity, var(--green));
-    transition: width 0.7s cubic-bezier(0.22, 1, 0.36, 1), background 0.3s ease;
+  .who:hover, .who.open { color: var(--text); }
+  .who[hidden] { display: none; }
+  .who span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .who svg { width: 12px; height: 12px; flex: none; }
+  .acct-menu {
+    position: absolute; left: 12px; top: calc(100% - 2px); z-index: 10; width: 240px; max-width: calc(100% - 24px);
+    background: rgb(var(--panel-rgb)); border: 1px solid var(--card-border); border-radius: 10px;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18); padding: 4px;
   }
-  .limit-reset { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  /* 맨 아래 "마지막 갱신: N분 전". 지금 보이는 숫자가 방금 받은 건지, 갱신이
-     실패해서 예전 값이 남아 있는 건지를 팝업만 보고도 알 수 있게 한다 --
-     실패하면 빨간 "갱신 실패"로 바뀐다. */
-  .updated {
-    flex: none;
-    padding: 0 22px 14px;
-    font-size: 11px;
-    color: var(--muted);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+  .acct-menu[hidden] { display: none; }
+  .acct-info { padding: 8px 10px; border-bottom: 1px solid var(--card-border); margin-bottom: 4px; display: flex; flex-direction: column; gap: 2px; }
+  .acct-info div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .acct-name { font-size: 13px; font-weight: 600; }
+  .acct-sub { font-size: 11px; color: var(--muted); }
+  .acct-sub[hidden] { display: none; }
+  .menu-item {
+    display: block; width: 100%; text-align: left; border: 0; border-radius: 6px; background: transparent;
+    padding: 7px 10px; font: inherit; font-size: 13px; color: var(--text); cursor: pointer;
   }
-  .updated.failed { color: var(--red); }
-  .opacity-strip {
-    display: none;
-    align-items: center;
-    gap: 10px;
-    padding: 8px 20px;
-    border-bottom: 1px solid var(--card-border);
-    flex: none;
+  .menu-item:hover { background: var(--hover); }
+  .menu-item.danger { color: var(--red); }
+
+  /* 설정 화면: "화면 / 동작 / 알림" 그룹 안에 한 줄 = 한 항목. 값은 바뀌는 즉시 저장한다. */
+  .set-body { padding: 0 14px 10px; gap: 6px; }
+  .section-title { font-size: 11px; font-weight: 700; color: var(--muted); letter-spacing: 0.4px; margin: 8px 4px 2px; }
+  .group { background: var(--hover-soft); border: 1px solid var(--card-border); border-radius: 10px; padding: 0 12px; }
+  .set-row { display: flex; align-items: center; gap: 10px; min-height: 42px; border-bottom: 1px solid var(--card-border); }
+  .set-row:last-child { border-bottom: none; }
+  .set-row[hidden] { display: none; }
+  .set-name { flex: 1; min-width: 0; font-size: 13px; display: flex; flex-direction: column; gap: 1px; }
+  .set-hint { font-size: 11px; color: var(--muted); }
+  .set-row select { flex: none; width: 132px; border-color: transparent; background-color: var(--hover); padding-top: 5px; padding-bottom: 5px; }
+  .set-row input[type="range"] { flex: none; width: 110px; }
+  .opacity-value { flex: none; width: 34px; text-align: right; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .style-preview { width: 22px; height: 22px; flex: none; }
+  .style-preview[hidden] { display: none; }
+  .autosave-hint { font-size: 11px; color: var(--muted); margin: 6px 4px 0; }
+  .autosave-hint.saved { color: var(--green); }
+  .autosave-hint.failed { color: var(--red); }
+  /* 체크박스를 토글 스위치 모양으로 -- 실제로는 그대로 <input type=checkbox>다. */
+  .switch {
+    appearance: none; -webkit-appearance: none; flex: none; width: 38px; height: 22px; margin: 0;
+    border-radius: 11px; background: var(--track); position: relative; cursor: pointer; transition: background 0.2s ease;
   }
-  .opacity-strip.visible {
-    display: flex;
+  .switch::after {
+    content: ""; position: absolute; left: 3px; top: 3px; width: 16px; height: 16px; border-radius: 50%;
+    background: #fff; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2); transition: transform 0.2s ease;
   }
-  .opacity-strip input[type="range"] {
-    flex: 1;
-    accent-color: var(--accent);
+  .switch:checked { background: var(--accent); }
+  .switch:checked::after { transform: translateX(16px); }
+
+  /* 로그인 안내(로그아웃 상태)와 연결 대기 화면. 숫자 대신 빈 게이지를 둔다. */
+  .out-body { align-items: center; text-align: center; padding: 18px 28px 10px; gap: 8px; }
+  .out-title { font-size: 15px; font-weight: 600; margin-top: 6px; }
+  .out-text { font-size: 12px; color: var(--muted); line-height: 1.5; }
+  .out-login {
+    margin-top: 6px; border: 0; border-radius: 8px; padding: 8px 22px; font: inherit; font-size: 13px; font-weight: 600;
+    background: var(--accent); color: #fff; cursor: pointer;
   }
-  .opacity-strip span {
-    font-size: 12px;
-    color: var(--muted);
-    width: 34px;
-    text-align: right;
-  }
+  .out-login[hidden] { display: none; }
 </style>
 </head>
 <body>
-  <div class="panel">
-    <div class="header">
-      <div class="icon-chip">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-          <line x1="6" y1="20" x2="6" y2="14"/>
-          <line x1="12" y1="20" x2="12" y2="8"/>
-          <line x1="18" y1="20" x2="18" y2="4"/>
-        </svg>
+  <div class="panel" id="panel" data-screen="usage">
+  <!-- 화면 1: 사용량 -->
+  <section class="screen" id="scr-usage">
+    <div class="v2-head" id="head">
+      <div class="title-2">
+        <div class="v2-title" data-i18n="usage.title">Claude 사용량</div>
+        <button class="who" id="who" hidden>
+          <span id="who-text"></span>
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 6.5L8 10l3.5-3.5"/></svg>
+        </button>
       </div>
-      <div class="title" data-i18n="usage.title">Claude 사용량</div>
-      <button class="icon-btn tone-accent" id="btn-opacity" title="투명도" data-i18n-title="usage.opacity_tooltip">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <circle cx="12" cy="12" r="9"/>
-          <path d="M12 3a9 9 0 000 18z" fill="currentColor" stroke="none"/>
+      <button class="v2-btn js-pin" id="btn-pin" title="고정" data-i18n-title="usage.pin_tooltip">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+          <path class="pin-path" d="M6 2h4l-.5 4 2.5 2.5H4L6.5 6 6 2z"/>
+          <path d="M8 8.5V14"/>
         </svg>
       </button>
-      <button class="icon-btn tone-accent" id="btn-pin" title="고정" data-i18n-title="usage.pin_tooltip">
-        <svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <path id="pin-path" d="M9 4h6l-1 6 3 2v2H7v-2l3-2z" fill="none"/>
-          <line x1="12" y1="14" x2="9" y2="21"/>
+      <!-- 닫기는 고정했을 때만 보인다. 고정하지 않으면 바깥을 누르거나 마우스가
+           벗어나면 저절로 닫혀서 따로 누를 일이 없다. -->
+      <button class="v2-btn js-close" id="btn-close" hidden title="닫기" data-i18n-title="common.close_tooltip">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+          <path d="M4 4l8 8M12 4l-8 8"/>
         </svg>
       </button>
-      <button class="icon-btn tone-accent" id="btn-refresh" title="새로고침" data-i18n-title="usage.refresh_tooltip">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M21 12a9 9 0 11-3-6.7"/>
-          <polyline points="21 3 21 9 15 9"/>
-        </svg>
-      </button>
-      <button class="icon-btn tone-danger" id="btn-close" title="닫기" data-i18n-title="common.close_tooltip">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
-          <path d="M6 6l12 12M18 6L6 18"/>
+      <!-- 계정 메뉴: 어느 계정인지 먼저 보여 주고, 그 아래에서 한 번 더 눌러야
+           계정 변경·로그아웃이 된다(실수로 한 번 눌러 로그아웃되지 않게). -->
+      <div class="acct-menu" id="acct-menu" hidden>
+        <div class="acct-info">
+          <div class="acct-name" id="acct-name"></div>
+          <div class="acct-sub" id="acct-email"></div>
+          <div class="acct-sub" id="acct-org"></div>
+        </div>
+        <button class="menu-item" id="btn-switch" data-i18n="account.switch_button">계정 변경</button>
+        <button class="menu-item danger" id="btn-logout" data-i18n="account.logout_button">로그아웃</button>
+      </div>
+    </div>
+    <div class="content scr-body" id="content">
+      <div class="rings" id="rings"></div>
+      <div class="rows" id="rows"></div>
+      <div class="forecast" id="forecast" hidden>
+        <span class="fc-tag" data-i18n="usage.forecast_label">예상</span>
+        <span class="fc-main" id="fc-main"></span>
+        <span class="fc-sub" id="fc-sub"></span>
+      </div>
+      <div class="chart" id="chart">
+        <div class="chart-head"><span data-i18n="usage.daily_title">이번 주 하루별 사용량</span><span class="unit" data-i18n="usage.daily_unit">주간 한도 대비 %p</span></div>
+        <div class="bars" id="bars"></div>
+        <div class="days" id="days"></div>
+        <div class="chart-note" id="chart-note" hidden></div>
+      </div>
+    </div>
+    <div class="foot" id="foot">
+      <span class="foot-text" id="foot-text"></span>
+      <button class="v2-link" id="btn-refresh"></button>
+      <button class="retry" id="btn-retry" hidden data-i18n="usage.retry">다시 시도</button>
+      <button class="v2-btn gear js-gear" title="설정" data-i18n-title="usage.settings_tooltip">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="8" cy="8" r="2"/>
+          <path d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M3.4 12.6l1.1-1.1M11.5 4.5l1.1-1.1"/>
         </svg>
       </button>
     </div>
-    <div class="opacity-strip" id="opacity-strip">
-      <input type="range" id="opacity" min="40" max="100" step="5">
-      <span id="opacity-value"></span>
+  </section>
+
+  <!-- 화면 2: 설정. 바깥을 눌러도 닫히지 않으므로 닫기 버튼을 늘 보여 준다. -->
+  <section class="screen" id="scr-set" hidden>
+    <div class="v2-head">
+      <button class="v2-btn" id="btn-back" title="뒤로" data-i18n-title="settings.back_tooltip">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3.5L5.5 8l4.5 4.5"/></svg>
+      </button>
+      <div class="v2-title" data-i18n="settings.title">설정</div>
+      <button class="v2-btn js-close-always" title="닫기" data-i18n-title="common.close_tooltip">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+          <path d="M4 4l8 8M12 4l-8 8"/>
+        </svg>
+      </button>
     </div>
-    <div class="body" id="limits"></div>
-    <div class="updated" id="updated"></div>
+    <div class="content scr-body set-body">
+      <div class="section-title" data-i18n="settings.section_display">화면</div>
+      <div class="group">
+        <div class="set-row">
+          <span class="set-name" data-i18n="settings.language_label">언어</span>
+          <select id="language-select"></select>
+        </div>
+        <div class="set-row">
+          <span class="set-name" data-i18n="settings.theme_label">테마</span>
+          <select id="theme-select">
+            <option value="system" data-i18n="settings.theme_system">시스템 설정</option>
+            <option value="light" data-i18n="settings.theme_light">라이트</option>
+            <option value="dark" data-i18n="settings.theme_dark">다크</option>
+          </select>
+        </div>
+        <div class="set-row">
+          <span class="set-name" data-i18n="settings.tray_style_label">트레이 아이콘</span>
+          <img class="style-preview" id="style-preview" alt="">
+          <select id="style-select"></select>
+        </div>
+        <div class="set-row" id="opacity-row" hidden>
+          <span class="set-name" data-i18n="settings.opacity_label">투명도</span>
+          <input type="range" id="opacity" min="40" max="100" step="5">
+          <span class="opacity-value" id="opacity-value"></span>
+        </div>
+      </div>
+      <div class="section-title" data-i18n="settings.section_behavior">동작</div>
+      <div class="group">
+        <div class="set-row">
+          <span class="set-name" data-i18n="settings.refresh_interval_label">자동갱신 주기</span>
+          <select id="interval-select"></select>
+        </div>
+        <div class="set-row" id="autostart-row" hidden>
+          <label class="set-name" for="autostart" data-i18n="settings.autostart_label">PC 시작 시 자동 실행</label>
+          <input type="checkbox" class="switch" id="autostart">
+        </div>
+      </div>
+      <div class="section-title" data-i18n="settings.section_alerts">알림</div>
+      <div class="group">
+        <div class="set-row">
+          <label class="set-name" for="reset-alert">
+            <span data-i18n="settings.reset_alert_label">한도 리셋 알림</span>
+            <span class="set-hint" data-i18n="settings.reset_alert_hint">80% 이상 썼던 한도가 리셋되면 알려 줘요</span>
+          </label>
+          <input type="checkbox" class="switch" id="reset-alert">
+        </div>
+      </div>
+      <div class="autosave-hint" id="autosave-hint" data-i18n="settings.autosave_hint">변경 사항은 바로 저장됩니다</div>
+    </div>
+  </section>
+
+  <!-- 화면 3: 로그인 안내(로그아웃 상태) 또는 연결 대기 -->
+  <section class="screen" id="scr-out" hidden>
+    <div class="v2-head">
+      <div class="v2-title" data-i18n="usage.title">Claude 사용량</div>
+      <button class="v2-btn js-pin" title="고정" data-i18n-title="usage.pin_tooltip">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+          <path class="pin-path" d="M6 2h4l-.5 4 2.5 2.5H4L6.5 6 6 2z"/>
+          <path d="M8 8.5V14"/>
+        </svg>
+      </button>
+      <button class="v2-btn js-close" hidden title="닫기" data-i18n-title="common.close_tooltip">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+          <path d="M4 4l8 8M12 4l-8 8"/>
+        </svg>
+      </button>
+    </div>
+    <div class="content scr-body out-body">
+      <svg width="88" height="88" viewBox="0 0 104 104" aria-hidden="true">
+        <circle class="ring-track" cx="52" cy="52" r="44" fill="none" stroke-width="9"/>
+      </svg>
+      <div class="out-title" id="out-title"></div>
+      <div class="out-text" id="out-text"></div>
+      <button class="out-login" id="btn-login" hidden data-i18n="account.login_button">로그인</button>
+    </div>
+    <div class="foot">
+      <span class="foot-text" id="out-foot-text"></span>
+      <button class="v2-btn gear js-gear" title="설정" data-i18n-title="usage.settings_tooltip">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="8" cy="8" r="2"/>
+          <path d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M3.4 12.6l1.1-1.1M11.5 4.5l1.1-1.1"/>
+        </svg>
+      </button>
+    </div>
+  </section>
     <div class="resize-grip" title="크기 조절" data-i18n-title="common.resize_tooltip">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
         <path d="M19 13l-6 6M19 19h-4M19 19v-4"/>
@@ -138,100 +315,218 @@
   </div>
 
 <script>
-  // 트레이 아이콘(tray_icon.color_for_percent)과 같은 기준으로 색을 고른다.
-  const colorVar = (p) => (p >= 90 ? "--red" : p >= 70 ? "--yellow" : "--green");
-  const limitsEl = document.getElementById("limits");
+  // 사용량이 높을수록 눈에 띄게: 70% 이상 주황, 90% 이상 빨강.
+  const colorVar = (p) => (p >= 90 ? "--red" : p >= 70 ? "--orange" : "--accent");
+  // 세션·주간(전체)만 원형 게이지로, 나머지는 막대 줄로 그린다.
+  const RING_KINDS = ["session", "weekly_all"];
+  const RING_LEN = 2 * Math.PI * 44;
+  const ringsEl = document.getElementById("rings");
+  const rowsEl = document.getElementById("rows");
   let lang = "ko";
-  let currentLimits = [];
+  let ringLimits = [];
+  let rowLimits = [];
+  let structureKey = null;
 
-  function buildRow() {
-    const row = document.createElement("div");
-    row.className = "card limit-row";
-    row.innerHTML = `
-      <div class="limit-top">
-        <span class="limit-label"></span>
-        <span class="limit-percent">0%</span>
+  const locale = () => I18N_DATE_LOCALES[lang] || undefined;
+  const timeText = (ms) => new Date(ms).toLocaleTimeString(locale(), { hour: "numeric", minute: "2-digit" });
+
+  function buildRing() {
+    const el = document.createElement("div");
+    el.className = "ring";
+    el.innerHTML = `
+      <div class="ring-box">
+        <svg width="104" height="104" viewBox="0 0 104 104" aria-hidden="true">
+          <circle class="ring-track" cx="52" cy="52" r="44" fill="none" stroke-width="9"/>
+          <circle class="ring-fill" cx="52" cy="52" r="44" fill="none" stroke-width="9" stroke-linecap="round"
+                  stroke-dasharray="0 ${RING_LEN}" transform="rotate(-90 52 52)"/>
+        </svg>
+        <div class="ring-num">0%</div>
       </div>
-      <div class="limit-bar"><div class="limit-bar-fill"></div></div>
-      <div class="limit-reset muted"></div>`;
-    return row;
+      <div><div class="ring-name"></div><div class="ring-reset"></div></div>`;
+    return el;
   }
 
-  // "리셋까지 4일 23시간 후 · 11월 16일 (일) 오전 1:00"처럼, 남은 시간과
-  // 실제 리셋 시각을 같이 보여준다. 남은 시간은 Python에서 문구로 받지 않고
-  // 여기서 매번 새로 계산한다 -- 팝업을 고정해두면 몇 시간씩 떠 있을 수
-  // 있는데, 조회 시점에 한 번 만든 문구를 그대로 두면 시간이 흘러도 "2시간
-  // 15분 후"에 계속 멈춰 있게 된다(아래 setInterval 참고).
-  function resetText(resetAt) {
+  function buildRow() {
+    const el = document.createElement("div");
+    el.className = "row";
+    el.innerHTML = `
+      <div class="row-top"><span class="row-label"></span><span class="row-percent">0%</span></div>
+      <div class="bar"><div class="bar-fill"></div></div>
+      <div class="row-reset"></div>`;
+    return el;
+  }
+
+  // 남은 시간은 Python에서 문구로 받지 않고 여기서 매번 새로 계산한다 -- 팝업을
+  // 고정해 두면 몇 시간씩 떠 있을 수 있는데, 조회 시점에 만든 문구를 그대로 두면
+  // "2시간 15분 후"에 계속 멈춰 있게 된다(아래 setInterval 참고).
+  function relativeReset(resetAt) {
     if (resetAt == null) return i18nText(lang, "reset.not_started");
     const totalMinutes = Math.max(Math.floor((resetAt - Date.now()) / 60000), 0);
     const days = Math.floor(totalMinutes / (24 * 60));
     const hours = Math.floor((totalMinutes % (24 * 60)) / 60);
     const minutes = totalMinutes % 60;
-    const relative = days
-      ? i18nFormat(lang, "reset.days", { days, hours })
-      : i18nFormat(lang, "reset.hours", { hours, minutes });
-    const absolute = new Date(resetAt).toLocaleString(I18N_DATE_LOCALES[lang] || undefined, {
-      month: "numeric",
-      day: "numeric",
-      weekday: "short",
-      hour: "numeric",
-      minute: "2-digit",
+    return days ? i18nFormat(lang, "reset.days", { days, hours }) : i18nFormat(lang, "reset.hours", { hours, minutes });
+  }
+
+  function absoluteReset(resetAt) {
+    if (resetAt == null) return "";
+    return new Date(resetAt).toLocaleString(locale(), {
+      month: "numeric", day: "numeric", weekday: "short", hour: "numeric", minute: "2-digit",
     });
-    return `${relative} · ${absolute}`;
   }
 
   function paintResetTexts() {
-    limitsEl.querySelectorAll(".limit-row").forEach((row, i) => {
-      if (currentLimits[i]) row.querySelector(".limit-reset").textContent = resetText(currentLimits[i].reset_at);
+    [...ringsEl.children].forEach((el, i) => {
+      const limit = ringLimits[i];
+      if (!limit) return;
+      const reset = el.querySelector(".ring-reset");
+      reset.textContent = relativeReset(limit.reset_at);
+      reset.title = absoluteReset(limit.reset_at);
+    });
+    [...rowsEl.children].forEach((el, i) => {
+      const limit = rowLimits[i];
+      if (!limit) return;
+      const abs = absoluteReset(limit.reset_at);
+      el.querySelector(".row-reset").textContent = abs ? `${relativeReset(limit.reset_at)} · ${abs}` : relativeReset(limit.reset_at);
     });
   }
 
-  function paint(data, animate) {
-    const limits = data.limits || [];
-    // 한도 개수가 바뀌었을 때만 줄을 새로 만들고 창 높이도 맞춘다. 개수가
-    // 같으면 기존 줄을 그대로 재사용해야, 막대가 0%부터 다시 차오르는
-    // 애니메이션이 자동 갱신 때마다 반복되지 않고 바뀐 만큼만 움직인다.
-    if (limitsEl.children.length !== limits.length) {
-      limitsEl.replaceChildren(...limits.map(buildRow));
-      requestAnimationFrame(fitWindowToContent);
+  function setFill(apply, animate, reset) {
+    if (!animate) return apply();
+    reset();
+    requestAnimationFrame(() => requestAnimationFrame(apply));
+  }
+
+  function paintLimits(limits, animate) {
+    ringLimits = limits.filter((l) => RING_KINDS.includes(l.kind));
+    rowLimits = limits.filter((l) => !RING_KINDS.includes(l.kind));
+    // 한도 구성이 바뀌었을 때만 새로 만들고 창 높이도 맞춘다. 같으면 기존 요소를
+    // 재사용해야, 게이지가 0%부터 다시 차오르는 애니메이션이 자동 갱신 때마다
+    // 반복되지 않고 바뀐 만큼만 움직인다.
+    const key = limits.map((l) => `${l.kind}:${l.label}`).join("|");
+    let rebuilt = false;
+    if (key !== structureKey) {
+      structureKey = key;
+      ringsEl.replaceChildren(...ringLimits.map(buildRing));
+      rowsEl.replaceChildren(...rowLimits.map(buildRow));
       animate = true;
+      rebuilt = true;
     }
-    currentLimits = limits;
-    if (data.fetched_at) fetchedAt = data.fetched_at;
-    refreshFailed = false;
-    limits.forEach((limit, i) => {
-      const row = limitsEl.children[i];
+    ringLimits.forEach((limit, i) => {
+      const el = ringsEl.children[i];
       const p = Math.max(0, Math.min(100, limit.percent));
-      const fill = row.querySelector(".limit-bar-fill");
-
-      // 색 값을 미리 계산해서 박아넣지 않고 CSS 변수 이름을 그대로 넘긴다 --
-      // 그래야 설정에서 테마를 바꿨을 때 이미 그려진 줄도 바로 새 색을 따라간다.
-      row.style.setProperty("--severity", `var(${colorVar(p)})`);
-      row.style.setProperty("--severity-text", p >= 90 ? "var(--red)" : p >= 70 ? "var(--yellow-text)" : "var(--text)");
-      row.querySelector(".limit-label").textContent = limit.label;
-      row.querySelector(".limit-label").title = limit.label;
-      row.querySelector(".limit-percent").textContent = `${p}%`;
-
-      if (animate) {
-        fill.style.transition = "none";
-        fill.style.width = "0%";
-        void fill.getBoundingClientRect();
-        requestAnimationFrame(() => {
-          fill.style.transition = "";
-          fill.style.width = `${p}%`;
-        });
-      } else {
-        fill.style.width = `${p}%`;
-      }
+      // 색 값을 미리 계산해서 넣지 않고 CSS 변수 이름을 넘긴다 -- 테마를 바꾸면
+      // 이미 그려진 게이지도 바로 새 색을 따라간다.
+      el.style.setProperty("--severity", `var(${colorVar(p)})`);
+      el.querySelector(".ring-name").textContent = limit.label;
+      el.querySelector(".ring-num").textContent = `${p}%`;
+      const fill = el.querySelector(".ring-fill");
+      setFill(
+        () => { fill.style.transition = ""; fill.setAttribute("stroke-dasharray", `${(p / 100) * RING_LEN} ${RING_LEN}`); },
+        animate,
+        () => { fill.style.transition = "none"; fill.setAttribute("stroke-dasharray", `0 ${RING_LEN}`); },
+      );
+    });
+    rowLimits.forEach((limit, i) => {
+      const el = rowsEl.children[i];
+      const p = Math.max(0, Math.min(100, limit.percent));
+      el.style.setProperty("--severity", `var(${colorVar(p)})`);
+      el.querySelector(".row-label").textContent = limit.label;
+      el.querySelector(".row-label").title = limit.label;
+      el.querySelector(".row-percent").textContent = `${p}%`;
+      const fill = el.querySelector(".bar-fill");
+      setFill(
+        () => { fill.style.transition = ""; fill.style.width = `${p}%`; },
+        animate,
+        () => { fill.style.transition = "none"; fill.style.width = "0%"; void fill.offsetWidth; },
+      );
     });
     paintResetTexts();
-    paintUpdated();
+    return rebuilt;
+  }
+
+  function durationText(minutes) {
+    const h = Math.floor(minutes / 60);
+    const m = minutes % 60;
+    return h ? i18nFormat(lang, "duration.hm", { hours: h, minutes: m }) : i18nFormat(lang, "duration.m", { minutes: m });
+  }
+
+  // 예측·하루별 막대. 기록이 부족하면 가짜 값을 보여 주지 않는다: 예측은 칸을
+  // 숨기고, 막대는 기록 없는 날을 점선으로 두고 "모으는 중" 안내를 띄운다.
+  function paintHistory(history) {
+    const forecastEl = document.getElementById("forecast");
+    const wasHidden = forecastEl.hidden;
+    const fc = history.forecast;
+    forecastEl.hidden = !fc;
+    if (fc) {
+      document.getElementById("fc-main").textContent = i18nFormat(lang, "usage.forecast", { time: timeText(fc.reach_at), label: fc.label });
+      const sub = document.getElementById("fc-sub");
+      sub.hidden = fc.resets_at == null;
+      if (fc.resets_at != null) {
+        sub.textContent = i18nFormat(lang, "usage.forecast_sub", {
+          reset: timeText(fc.resets_at),
+          blocked: durationText(fc.blocked_minutes || 0),
+        });
+      }
+    }
+
+    const daily = history.daily || [];
+    const values = daily.map((d) => d.value).filter((v) => v != null);
+    const max = Math.max(10, ...values);
+    const barsEl = document.getElementById("bars");
+    const daysEl = document.getElementById("days");
+    barsEl.replaceChildren(
+      ...daily.map((d, i) => {
+        const bar = document.createElement("div");
+        if (d.value == null) {
+          bar.className = "none";
+        } else {
+          bar.style.height = `${Math.max(2, Math.round((d.value / max) * 64))}px`;
+          if (i === daily.length - 1) bar.className = "today";
+          bar.title = `${d.value}%p`;
+        }
+        return bar;
+      }),
+    );
+    daysEl.replaceChildren(
+      ...daily.map((d, i) => {
+        const span = document.createElement("span");
+        if (i === daily.length - 1) {
+          span.textContent = i18nText(lang, "usage.today");
+        } else {
+          const [y, m, day] = d.date.split("-").map(Number);
+          span.textContent = new Date(y, m - 1, day).toLocaleDateString(locale(), { weekday: "short" });
+        }
+        return span;
+      }),
+    );
+    const note = document.getElementById("chart-note");
+    note.classList.toggle("failed", !!history.history_failed);
+    if (history.history_failed) {
+      note.textContent = i18nText(lang, "usage.history_failed");
+    } else if (!values.length) {
+      note.textContent = i18nText(lang, "usage.daily_empty");
+    }
+    note.hidden = !history.history_failed && values.length > 0;
+    return wasHidden !== forecastEl.hidden;
+  }
+
+  function paint(data, animate) {
+    const rebuilt = paintLimits(data.limits || [], animate);
+    const historyChanged = data.history ? paintHistory(data.history) : false;
+    if (data.fetched_at) fetchedAt = data.fetched_at;
+    refreshFailed = false;
+    paintFoot();
+    if (rebuilt || historyChanged) scheduleFit();
   }
 
   let fetchedAt = null;
   let refreshFailed = false;
-  const updatedEl = document.getElementById("updated");
+  let refreshing = false;
+  const footEl = document.getElementById("foot");
+  const footText = document.getElementById("foot-text");
+  const refreshLink = document.getElementById("btn-refresh");
+  const retryBtn = document.getElementById("btn-retry");
 
   function agoText(ts) {
     const minutes = Math.max(Math.floor((Date.now() - ts) / 60000), 0);
@@ -240,142 +535,342 @@
     return i18nFormat(lang, "time.hours_ago", { hours: Math.floor(minutes / 60) });
   }
 
-  function paintUpdated() {
+  function paintFoot() {
     if (fetchedAt == null) return;
-    const key = refreshFailed ? "usage.updated_failed" : "usage.updated";
-    updatedEl.textContent = i18nFormat(lang, key, { when: agoText(fetchedAt) });
-    updatedEl.classList.toggle("failed", refreshFailed);
+    const when = agoText(fetchedAt);
+    footEl.classList.toggle("failed", refreshFailed);
+    footText.textContent = i18nFormat(lang, refreshFailed ? "usage.failed_short" : "usage.updated_short", { when }) + (refreshFailed ? "" : " ·");
+    refreshLink.hidden = refreshFailed;
+    retryBtn.hidden = !refreshFailed;
+    refreshLink.textContent = i18nText(lang, refreshing ? "usage.refreshing" : "usage.refresh_link");
+    retryBtn.disabled = refreshing;
   }
 
   // 백그라운드 갱신이 실패했을 때 Python(webui.push_refresh_failed)이 부른다.
   window.__markRefreshFailed = () => {
     refreshFailed = true;
-    paintUpdated();
+    paintFoot();
   };
 
   setInterval(() => {
     paintResetTexts();
-    paintUpdated();
+    paintFoot();
   }, 30000);
 
-  // 창 높이를 지금 내용(줄 개수)에 꼭 맞게 늘이거나 줄인다. Python 쪽은 창을
-  // 만들 때 "줄 높이 × 개수"로 높이를 미리 짐작해서 열지만(webui.py의
-  // _usage_popup_height), 실제 창 크기는 화면 배율(DPI)에 따라 WinForms 테두리
-  // 보정값(_WINFORMS_SIZE_FUDGE)이 조금씩 어긋나서 몇 px씩 모자라게 뜰 수
-  // 있었다 -- 그러면 마지막 카드가 창 아래쪽에 딱 붙어 보였다. 그래서 창이
-  // 뜬 뒤에 실제로 그려진 내용 높이를 직접 재서 그 차이만큼만 맞춘다. 화면
-  // 배율과 상관없이 아래 여백이 항상 CSS에 적힌 그대로 유지된다.
+  async function refreshNow() {
+    if (refreshing) return;
+    refreshing = true;
+    paintFoot();
+    try {
+      const data = await window.pywebview.api.refresh();
+      refreshing = false;
+      if (data) paint(data, false);
+      else window.__markRefreshFailed();
+    } finally {
+      refreshing = false;
+      paintFoot();
+    }
+  }
+  refreshLink.addEventListener("click", refreshNow);
+  retryBtn.addEventListener("click", refreshNow);
+
+  // 창 높이를 지금 내용에 꼭 맞게 늘이거나 줄인다. Python 쪽은 창을 만들 때
+  // 높이를 짐작해서 열지만(webui.py의 _usage_popup_height), 실제 창 크기는 화면
+  // 배율(DPI)에 따라 WinForms 테두리 보정값(_WINFORMS_SIZE_FUDGE)이 조금씩
+  // 어긋나고, "예상" 칸은 있을 때만 생긴다. 그래서 창이 뜬 뒤 실제로 그려진
+  // 내용 높이를 직접 재서 그 차이만큼만 맞춘다.
   //
-  // 처음 열 때와 한도 개수가 바뀔 때만 부른다 -- 자동 갱신 때마다 부르면,
-  // 사용자가 리사이즈 손잡이로 일부러 키워둔 창을 매번 원래 크기로 되돌려버린다.
+  // 처음 열 때, 화면을 바꿀 때, 구성이 바뀔 때(한도 개수, 예상 칸)만 부른다 -- 자동 갱신 때마다
+  // 부르면, 사용자가 리사이즈 손잡이로 일부러 키워 둔 창을 매번 되돌려 버린다.
+  // 같은 프레임에 여러 번 요청돼도(처음 열 때 구성과 예상 칸이 함께 바뀌는 등)
+  // 한 번만 잰다. 창 크기 변경은 Python을 거쳐 늦게 반영돼서, 두 번 재면 같은
+  // 차이를 두 번 더해 창이 그만큼 더 커진다.
+  let fitPending = false;
+  function scheduleFit() {
+    if (fitPending) return;
+    fitPending = true;
+    requestAnimationFrame(() => {
+      fitPending = false;
+      fitWindowToContent();
+    });
+  }
+
+  // 지금 보이는 화면만 잰다: 머리줄 + 본문 전체 높이 + 아래 줄 + 테두리.
+  // 본문은 창 높이만큼 늘어나 있어서 그냥 재면 창보다 작아지지 않는다(그러면
+  // 내용이 적은 화면에서 아래가 비어 남는다). 잠깐 늘림을 풀고 제 높이를 잰다.
+  function bodyHeight(el) {
+    el.style.flex = "none";
+    const h = el.scrollHeight;
+    el.style.flex = "";
+    return h;
+  }
+
   function fitWindowToContent() {
-    const rows = [...limitsEl.children];
-    // 줄들은 평소 남는 공간을 나눠 가지며 늘어나므로(flex-grow), "원래 필요한
-    // 높이"를 재는 순간에만 늘어나지 않게 잠깐 막는다. 같은 동기 코드 안에서
-    // 되돌리기 때문에 화면에 깜빡이며 그려지는 일은 없다.
-    if (!rows.length) return;
-    rows.forEach((r) => (r.style.flexGrow = "0"));
-    const overflow = limitsEl.scrollHeight - limitsEl.clientHeight;
-    const lastBottom = rows[rows.length - 1].getBoundingClientRect().bottom;
-    const contentBottom = limitsEl.getBoundingClientRect().bottom - parseFloat(getComputedStyle(limitsEl).paddingBottom);
-    const spare = contentBottom - lastBottom;
-    rows.forEach((r) => (r.style.flexGrow = ""));
-    // 내용이 넘치면(overflow > 0) 그만큼 키우고, 남으면(spare > 0) 그만큼 줄인다.
-    const delta = overflow > 0 ? overflow : -Math.floor(spare);
+    const panel = document.getElementById("panel");
+    let needed = panel.offsetHeight - panel.clientHeight;
+    for (const el of activeScreenEl().children) {
+      needed += el.classList.contains("scr-body") ? bodyHeight(el) : el.offsetHeight;
+    }
+    const delta = needed - window.innerHeight;
     if (Math.abs(delta) >= 2) window.pywebview.api.resize_height_by(delta);
   }
 
+  // ---- 화면 전환 ----
+  const SCREENS = { usage: "scr-usage", settings: "scr-set", out: "scr-out" };
+  let screen = "usage";
+  let hasUsage = false;
+  let loggedOut = false;
+  const activeScreenEl = () => document.getElementById(SCREENS[screen]);
+
+  function showScreen(name) {
+    if (!SCREENS[name]) return;
+    screen = name;
+    document.getElementById("panel").dataset.screen = name;
+    for (const [key, id] of Object.entries(SCREENS)) document.getElementById(id).hidden = key !== name;
+    closeAcctMenu();
+    scheduleFit();
+  }
+  // 트레이 메뉴 "설정"을 눌렀는데 팝업이 이미 열려 있으면 Python(show_usage_popup)이 부른다.
+  window.__showScreen = showScreen;
+  const homeScreen = () => (hasUsage && !loggedOut ? "usage" : "out");
+
+  document.querySelectorAll(".js-gear").forEach((b) => b.addEventListener("click", () => showScreen("settings")));
+  document.getElementById("btn-back").addEventListener("click", () => showScreen(homeScreen()));
+
+  // ---- 고정·닫기 (사용량·로그인 안내 화면이 같은 상태를 나눠 쓴다) ----
   let pinned = false;
-  const pinBtn = document.getElementById("btn-pin");
-  pinBtn.addEventListener("click", () => {
-    pinned = !pinned;
-    pinBtn.classList.toggle("pinned", pinned);
-    document.getElementById("pin-path").setAttribute("fill", pinned ? "currentColor" : "none");
+  document.querySelectorAll(".js-pin").forEach((btn) =>
+    btn.addEventListener("click", () => {
+      pinned = !pinned;
+      document.querySelectorAll(".js-pin").forEach((b) => {
+        b.classList.toggle("pinned", pinned);
+        b.querySelector(".pin-path").setAttribute("fill", pinned ? "currentColor" : "none");
+      });
+      document.querySelectorAll(".js-close").forEach((b) => (b.hidden = !pinned));
+    }),
+  );
+  document.querySelectorAll(".js-close, .js-close-always").forEach((b) =>
+    b.addEventListener("click", () => window.pywebview.api.close()),
+  );
+  // 설정 화면에서는 바깥을 누르거나 마우스가 벗어나도 닫지 않는다 -- 드롭다운을
+  // 펼치면 목록이 창 밖으로 나가 마우스가 "벗어난" 것으로 잡히기도 한다.
+  const autoCloseOff = () => pinned || screen === "settings";
+
+  // ---- 계정 (제목 아래 이메일 + 메뉴) ----
+  let account = null;
+  const whoBtn = document.getElementById("who");
+  const acctMenu = document.getElementById("acct-menu");
+
+  function paintAccount() {
+    const email = account && account.email;
+    const name = account && account.name;
+    const primary = email || name;
+    whoBtn.hidden = !primary || loggedOut;
+    document.getElementById("who-text").textContent = primary || "";
+    if (!primary) return;
+    document.getElementById("acct-name").textContent = name || email;
+    const emailEl = document.getElementById("acct-email");
+    emailEl.textContent = name && email ? email : "";
+    emailEl.hidden = !(name && email);
+    const orgEl = document.getElementById("acct-org");
+    orgEl.hidden = !account.organization;
+    orgEl.textContent = account.organization ? i18nFormat(lang, "usage.account_org", { org: account.organization }) : "";
+  }
+
+  function closeAcctMenu() {
+    acctMenu.hidden = true;
+    whoBtn.classList.remove("open");
+  }
+  whoBtn.addEventListener("click", () => {
+    const opening = acctMenu.hidden;
+    acctMenu.hidden = !opening;
+    whoBtn.classList.toggle("open", opening);
+  });
+  // 메뉴가 열려 있을 때 메뉴 바깥을 누르면 메뉴만 닫는다 -- 그 클릭이 새로고침
+  // 같은 다른 버튼까지 누르지 않게 캡처 단계에서 막는다.
+  document.addEventListener(
+    "click",
+    (ev) => {
+      if (acctMenu.hidden || acctMenu.contains(ev.target) || whoBtn.contains(ev.target)) return;
+      ev.stopPropagation();
+      ev.preventDefault();
+      closeAcctMenu();
+    },
+    true,
+  );
+  document.getElementById("btn-switch").addEventListener("click", () => {
+    window.pywebview.api.switch_account();
+    window.pywebview.api.close();
+  });
+  document.getElementById("btn-logout").addEventListener("click", () => {
+    window.pywebview.api.logout();
+    loggedOut = true;
+    account = null;
+    paintAccount();
+    paintOut();
+    showScreen("out");
   });
 
-  const refreshBtn = document.getElementById("btn-refresh");
-  refreshBtn.addEventListener("click", async () => {
-    if (refreshBtn.classList.contains("spinning")) return;
-    refreshBtn.classList.add("spinning");
-    try {
-      const data = await window.pywebview.api.refresh();
-      if (data) {
-        paint(data, false);
-      } else {
-        window.__markRefreshFailed();
-        refreshBtn.style.color = "var(--red)";
-        setTimeout(() => (refreshBtn.style.color = ""), 1200);
-      }
-    } finally {
-      refreshBtn.classList.remove("spinning");
-    }
-  });
-
-  document.getElementById("btn-close").addEventListener("click", () => {
+  // ---- 로그인 안내 / 연결 대기 화면 ----
+  function paintOut() {
+    document.getElementById("out-title").textContent = i18nText(lang, loggedOut ? "out.login_title" : "out.waiting_title");
+    document.getElementById("out-text").textContent = i18nText(lang, loggedOut ? "out.login_body" : "out.waiting_body");
+    document.getElementById("btn-login").hidden = !loggedOut;
+    document.getElementById("out-foot-text").textContent = loggedOut ? i18nText(lang, "account.logged_out_value") : "";
+  }
+  document.getElementById("btn-login").addEventListener("click", () => {
+    window.pywebview.api.switch_account();
     window.pywebview.api.close();
   });
 
-  const opacityBtn = document.getElementById("btn-opacity");
-  const opacityStrip = document.getElementById("opacity-strip");
+  // ---- 설정 ----
+  const intervalSelect = document.getElementById("interval-select");
+  const styleSelect = document.getElementById("style-select");
+  const languageSelect = document.getElementById("language-select");
+  const themeSelect = document.getElementById("theme-select");
+  const autostartCheckbox = document.getElementById("autostart");
+  const resetAlertCheckbox = document.getElementById("reset-alert");
   const opacityInput = document.getElementById("opacity");
-  const opacityValueLabel = document.getElementById("opacity-value");
+  const autosaveHint = document.getElementById("autosave-hint");
+  const stylePreview = document.getElementById("style-preview");
+  // 고를 수 있는 자동갱신 주기(초). 예전 숫자 입력칸에서 저장해 둔 값이 이 목록에
+  // 없으면 그 값도 목록에 한 줄 더 넣어서, 열기만 했는데 값이 바뀌지 않게 한다.
+  const INTERVAL_CHOICES = [60, 300, 900, 1800, 3600];
+  let showAutostart = false;
+  let stylePreviews = {};
 
-  // 투명도 슬라이더가 들어있는 띠(opacity-strip)를 그냥 CSS로 숨기고
-  // 보여주기만 하면(visibility 토글), 창 크기는 고정된 채로 그 안의 카드들이
-  // 남는 공간에 억지로 쑤셔넣어지듯 찌그러진다. 그래서 그 대신 실제 창
-  // 크기 자체를 이 띠의 높이만큼 늘리거나 줄인다.
-  // 여기서 resize_by가 아니라 resize_height_by를 쓰는 이유는, 드래그
-  // 손잡이(그립) 쪽에서 쓰는 resize_by와 달리 이건 사람이 마우스로 드래그하는
-  // 게 아니라 자동으로 일어나는 크기 조절이라 눈으로 따라갈 커서 자체가
-  // 없기 때문이다. 게다가 팝업이 화면의 어느 모서리를 기준으로 열렸느냐에
-  // 따라(작업표시줄을 침범하지 않으려고) 아래로 자라는 대신 위로 자랄 수도
-  // 있다 (webui.py의 _box_vertical_resizer 참고).
-  opacityBtn.addEventListener("click", () => {
-    const opening = !opacityStrip.classList.contains("visible");
-    if (opening) {
-      opacityStrip.classList.add("visible");
-      window.pywebview.api.resize_height_by(opacityStrip.offsetHeight);
-    } else {
-      const stripHeight = opacityStrip.offsetHeight;
-      opacityStrip.classList.remove("visible");
-      window.pywebview.api.resize_height_by(-stripHeight);
+  function intervalLabel(seconds) {
+    return seconds % 60 === 0
+      ? i18nFormat(lang, "settings.interval_minutes", { minutes: seconds / 60 })
+      : i18nFormat(lang, "settings.interval_seconds", { seconds });
+  }
+
+  function relabelSettings() {
+    for (const opt of styleSelect.options) opt.textContent = trayStyleLabel(lang, opt.value);
+    for (const opt of intervalSelect.options) opt.textContent = intervalLabel(Number(opt.value));
+  }
+
+  function paintStylePreview() {
+    const src = stylePreviews[styleSelect.value];
+    stylePreview.hidden = !src;
+    if (src) stylePreview.src = src;
+  }
+
+  function initSettings(s) {
+    themeSelect.value = s.theme || "system";
+    for (const [key, label] of Object.entries(s.style_labels || {})) styleSelect.add(new Option(label, key));
+    styleSelect.value = s.tray_icon_style;
+    stylePreviews = s.style_previews || {};
+    paintStylePreview();
+    for (const [code, label] of Object.entries(s.language_options || {})) languageSelect.add(new Option(label, code));
+    languageSelect.value = s.language;
+    const seconds = Number(s.refresh_seconds);
+    const choices = INTERVAL_CHOICES.includes(seconds) ? INTERVAL_CHOICES : [...INTERVAL_CHOICES, seconds].sort((a, b) => a - b);
+    for (const value of choices) intervalSelect.add(new Option(intervalLabel(value), String(value)));
+    intervalSelect.value = String(seconds);
+    showAutostart = !!s.show_autostart;
+    document.getElementById("autostart-row").hidden = !showAutostart;
+    autostartCheckbox.checked = !!s.autostart_enabled;
+    resetAlertCheckbox.checked = s.reset_alert_enabled !== false;
+    document.getElementById("opacity-row").hidden = !s.show_opacity;
+    opacityInput.value = s.opacity ?? 100;
+    document.getElementById("opacity-value").textContent = `${opacityInput.value}%`;
+  }
+
+  // 저장 버튼 없이, 값이 바뀌는 즉시 저장한다. 매번 화면의 현재 값 전체를 보내지만
+  // Python 쪽(_SettingsApi.save)이 파일의 최신 값 위에 이 화면 담당 필드만 덮어쓴다.
+  async function saveNow(includeAutostart = false) {
+    const payload = {
+      refresh_seconds: Number(intervalSelect.value),
+      tray_icon_style: styleSelect.value,
+      language: languageSelect.value,
+      theme: themeSelect.value,
+      reset_alert_enabled: resetAlertCheckbox.checked,
+    };
+    // 자동 실행 값은 그 스위치를 바꿨을 때만 보낸다 -- 보내면 Python이 레지스트리를
+    // 다시 쓰는데, 테마만 바꿔도 그러면 소스로 실행 중인 개발 PC에서는 exe로 등록된
+    // 자동 실행이 python 명령으로 바뀌었다. 안 보이는 환경(Windows 외)에서는 아예
+    // 보내지 않는다(보내면 Python이 "끄기"로 받아들여 레지스트리를 건드린다).
+    if (includeAutostart && showAutostart) payload.autostart = autostartCheckbox.checked;
+    try {
+      // 언어를 바꿨으면 새 언어로 다시 만든 사용량 값(한도 이름 등)이 돌아온다.
+      const data = await window.pywebview.api.save_settings(payload);
+      showSaveResult(true);
+      if (data) paint(data, false);
+    } catch (e) {
+      // 저장 실패(예: 레지스트리 권한 문제)해도 화면이 먹통이 되면 안 된다.
+      showSaveResult(false);
     }
-  });
+  }
 
-  // 이 팝업 전체는 드래그해서 창을 옮길 수 있게 되어 있는데(pywebview가
-  // window에 심어주는 기본 제공 easy_drag 리스너 참고), 이걸 막아두지 않으면
-  // 슬라이더의 손잡이(thumb)를 누르는 mousedown조차 "창을 드래그해서
-  // 옮기려는 시도"로 가로채여서, 슬라이더를 움직이려던 게 창을 통째로
-  // 옮기는 동작이 되어버린다.
+  // 실패 문구는 다음 저장이 성공할 때까지 남겨 둔다 -- 잠깐 떴다 사라지면 놓친다.
+  // data-i18n 키 자체를 바꿔서, 그 사이에 언어를 바꿔도(applyI18n) 실패 문구가
+  // 원래 안내 문구로 덮이지 않게 한다.
+  let savedTimer = null;
+  function showSaveResult(ok) {
+    autosaveHint.dataset.i18n = ok ? "settings.autosave_hint" : "settings.autosave_failed";
+    autosaveHint.textContent = i18nText(lang, autosaveHint.dataset.i18n);
+    autosaveHint.classList.toggle("failed", !ok);
+    // 안내 문구를 잠깐 초록색으로 -- "저장됐다"는 걸 버튼 없이도 알 수 있게.
+    autosaveHint.classList.toggle("saved", ok);
+    clearTimeout(savedTimer);
+    if (ok) savedTimer = setTimeout(() => autosaveHint.classList.remove("saved"), 900);
+  }
+
+  // 언어를 바꾸면 이 창의 글자부터 바로 새 언어로 바꾸고 저장한다.
+  languageSelect.addEventListener("change", () => {
+    lang = languageSelect.value;
+    applyI18n(lang);
+    relabelSettings();
+    paintAccount();
+    paintOut();
+    paintResetTexts();
+    paintFoot();
+    saveNow();
+  });
+  themeSelect.addEventListener("change", () => {
+    applyTheme(themeSelect.value);
+    saveNow();
+  });
+  styleSelect.addEventListener("change", () => {
+    paintStylePreview();
+    saveNow();
+  });
+  intervalSelect.addEventListener("change", () => saveNow());
+  resetAlertCheckbox.addEventListener("change", () => saveNow());
+  autostartCheckbox.addEventListener("change", () => saveNow(true));
+
+  // 슬라이더를 끄는 동안 창 전체가 끌려 움직이지 않게 막는다(pywebview의 easy_drag가
+  // 문서 전체의 mousedown을 듣고 있다).
   opacityInput.addEventListener("mousedown", (ev) => ev.stopPropagation());
-
-  // 네이티브(OS) 창 자체의 투명도(webui.py의 _apply_window_opacity 참고)를
-  // 조절하는 방식이라, 텍스트를 포함해서 창 전체가 통째로 하나처럼
-  // 흐려진다 -- 페이지 안의 내용물에만 CSS 트릭을 거는 방식이 아니다.
-  // preview_opacity()는 슬라이더를 드래그하는 매 순간(tick)마다 저장 없이
-  // 곧바로 미리보기만 적용하고, set_opacity()는 드래그를 놓는(release)
-  // 순간에 한 번 더 적용하면서 이번엔 설정값을 실제로 저장(persist)한다.
+  // 끄는 동안은 미리보기만(저장 안 함), 손을 떼면 한 번 저장한다. 유리 창은 바탕
+  // 진하기를 여기서 바꾸고, 아니면 Python이 창 전체 투명도를 바꾼다.
   opacityInput.addEventListener("input", () => {
-    const value = opacityInput.value;
-    opacityValueLabel.textContent = `${value}%`;
-    window.pywebview.api.preview_opacity(parseInt(value, 10));
+    const value = parseInt(opacityInput.value, 10);
+    document.getElementById("opacity-value").textContent = `${value}%`;
+    if (glass) applyOpacity(value);
+    window.pywebview.api.preview_opacity(value);
   });
-
   opacityInput.addEventListener("change", () => {
     window.pywebview.api.set_opacity(parseInt(opacityInput.value, 10));
   });
 
-  // 타이머를 취소할 수 있게 만든 이유: 이 작은 팝업의 가장자리 근처에 있는
-  // 헤더 버튼을 누르려다가 커서가 아주 잠깐 테두리 밖으로 살짝 나갔다가
-  // 250ms의 유예 시간 안에 다시 들어온 경우까지 창이 닫혀버리면 안 되기
-  // 때문이다 -- mouseenter 때 타이머를 지워주지 않으면, 타이머가 실제로
-  // 발동하는 시점에는 그저 `pinned`(고정 여부) 값만 확인할 뿐, 그 사이에
-  // 커서가 실제로 되돌아왔는지는 전혀 체크하지 않게 된다.
+  // 유리 창의 진하기. 설정의 투명도(40~100%)를 바탕의 불투명도로 바꾼다 --
+  // 100%여도 아주 살짝 비치게 두고, 40%면 뒤가 꽤 비친다. 글자는 늘 또렷하다.
+  let glass = null;
+  function applyOpacity(percent) {
+    const p = Math.min(100, Math.max(40, percent ?? 100));
+    const alpha = 0.35 + ((p - 40) / 60) * 0.55;
+    document.documentElement.style.setProperty("--panel-alpha", alpha.toFixed(3));
+  }
+
+  // 타이머를 취소할 수 있게 만든 이유: 헤더 버튼을 누르려다 커서가 아주 잠깐
+  // 테두리 밖으로 나갔다가 250ms 안에 돌아온 경우까지 창이 닫히면 안 된다.
   let leaveTimer = null;
   document.addEventListener("mouseleave", () => {
-    if (pinned) return;
+    if (autoCloseOff()) return;
     leaveTimer = setTimeout(() => {
-      if (!pinned) window.pywebview.api.close();
+      if (!autoCloseOff()) window.pywebview.api.close();
     }, 250);
   });
   document.addEventListener("mouseenter", () => {
@@ -385,50 +880,55 @@
     }
   });
 
-  // mouseleave만으로는, 애초에 커서가 팝업 "안"에 들어와 있던 경우에만
-  // 창을 닫을 수 있다 -- 팝업이 커서 바로 그 위치에서 정확히 열릴 때는
-  // 이걸로 충분했다. 하지만 이제는 팝업이 작업표시줄/트레이 근처에 고정된
-  // 위치에서 열리기 때문에(webui.py의 _position_near_tray 참고), 커서는
-  // 처음부터 팝업 바깥에 있는 경우가 흔하다. 이럴 땐 mouseleave 자체가
-  // 아예 한 번도 발생하지 않아서, 사용자가 우연히 한 번이라도 팝업 위를
-  // 스쳐 지나가기 전까지는 창이 계속 열려있는 상태로 남아버린다.
-  // 대신 네이티브(OS) 창이 포커스(활성 상태)를 잃었을 때 닫는 방식은
-  // 커서가 어디서 시작했는지와 무관하게 항상 동작하고, 실제 윈도우의
-  // 볼륨/네트워크/배터리 같은 플라이아웃(flyout, 화면 한쪽에서 떴다가
-  // 다른 곳을 클릭하면 닫히는 작은 팝업)이 다른 곳을 클릭하는 순간 바로
-  // 닫히는 동작과도 일치한다. 다만 이 blur 감지는 페이지가 로드되는 즉시가
-  // 아니라, 창이 실제로 다 열리고 나서 약간(300ms) 지난 뒤에야 켠다 --
-  // 네이티브 창이 생성되고 위치를 잡는(positioning) 과정 자체에서 자리를
-  // 잡기 전에 순간적으로 포커스가 깜빡였다가 안정되는 경우가 있을 수
-  // 있기 때문이다 -- 창이 나타나자마자 스스로 닫혀버리면, 지금 고치려는
-  // 버그보다 오히려 더 나쁜 상황이 된다.
+  // 팝업이 트레이 근처 고정 위치에서 열려서 커서가 처음부터 바깥에 있는 경우가
+  // 흔하다 -- 이럴 땐 mouseleave가 한 번도 안 생기므로, 창이 포커스를 잃으면
+  // 닫는다(Windows 볼륨·네트워크 플라이아웃과 같은 동작). 창이 뜨면서 포커스가
+  // 잠깐 깜빡일 수 있어서 300ms 뒤에 켠다.
   let blurCloseArmed = false;
   window.addEventListener("blur", () => {
-    if (blurCloseArmed && !pinned) window.pywebview.api.close();
+    if (blurCloseArmed && !autoCloseOff()) window.pywebview.api.close();
   });
 
   window.addEventListener("pywebviewready", async () => {
     const data = await window.pywebview.api.get_initial_data();
     lang = data.language || "ko";
+    glass = data.glass || null;
+    if (glass) {
+      document.documentElement.classList.add("glass", `glass-${glass}`);
+      applyOpacity(data.opacity);
+    }
     applyTheme(data.theme);
     applyI18n(lang);
-    paint(data, true);
-    // paint()는 "새 데이터를 받았다 = 갱신 성공"으로 보고 실패 표시를 지우므로,
-    // 팝업을 열 때 이미 마지막 갱신이 실패한 상태였다면 그 다음에 다시 켠다.
-    if (data.refresh_failed) window.__markRefreshFailed();
-    const opacity = data.opacity ?? 100;
-    opacityInput.value = opacity;
-    opacityValueLabel.textContent = `${opacity}%`;
+    loggedOut = !!data.logged_out;
+    account = data.account || null;
+    hasUsage = (data.limits || []).length > 0;
+    paintAccount();
+    paintOut();
+    // 설정을 못 읽는 경우(연결 대기 중 등)는 없지만, 없으면 톱니를 숨긴다.
+    if (data.settings) initSettings(data.settings);
+    else document.querySelectorAll(".js-gear").forEach((b) => (b.hidden = true));
+    if (hasUsage) {
+      paint(data, true);
+      // paint()는 "새 데이터를 받았다 = 갱신 성공"으로 보고 실패 표시를 지우므로,
+      // 팝업을 열 때 이미 마지막 갱신이 실패한 상태였다면 그 다음에 다시 켠다.
+      if (data.refresh_failed) window.__markRefreshFailed();
+    }
+    showScreen(data.screen === "settings" && data.settings ? "settings" : homeScreen());
     initResizeGrip();
     setTimeout(() => (blurCloseArmed = true), 300);
   });
 
-  // 이 팝업이 열려있는 동안 백그라운드 자동갱신 스레드(thread, 메인 흐름과
-  // 별개로 동시에 돌아가는 작업 단위)가 새 데이터를 받아왔을 때, Python
-  // 쪽(webui.push_usage_update)에서 이 함수를 호출해준다.
-  // 처음 열 때처럼 0%부터 다시 차오르게(animate=true) 하지 않고, 막대가 이전
-  // 값에서 새 값으로만 부드럽게 움직이게 한다(CSS transition).
-  window.__pushUsage = (data) => paint(data, false);
+  // 이 팝업이 열려 있는 동안 백그라운드 자동 갱신이 새 데이터를 받아오면
+  // Python(webui.push_usage_update)이 부른다. 처음 열 때처럼 0%부터 다시
+  // 차오르게 하지 않고, 이전 값에서 새 값으로만 부드럽게 움직인다.
+  // 로그인 안내·연결 대기 화면이었다면 사용량 화면으로 넘어간다.
+  window.__pushUsage = (data) => {
+    hasUsage = true;
+    loggedOut = false;
+    paint(data, false);
+    paintOut();
+    if (screen === "out") showScreen("usage");
+  };
 </script>
 </body>
 </html>

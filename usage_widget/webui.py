@@ -34,7 +34,9 @@ from webview.window import FixPoint
 from usage_widget import autostart, i18n
 from usage_widget.config import DEFAULT_THEME, THEMES, Config
 from usage_widget.fetcher import AccountInfo, LimitInfo, UsageData
+from usage_widget.paths import usage_history_path
 from usage_widget.tray_icon import DEFAULT_STYLE, STYLES, build_icon_image
+from usage_widget.usage_history import UsageHistory
 
 _ASSET_DIR = Path(__file__).parent / "assets" / "web"
 _IS_WINDOWS = sys.platform == "win32"
@@ -436,6 +438,72 @@ _WINFORMS_SIZE_FUDGE = (16, 39)
 _WINDOW_BG = {"light": "#FFFFFF", "dark": "#1E1F23"}
 
 
+def _glass_mode() -> Optional[str]:
+    """뒤가 흐리게 비치는 유리 효과를 쓸 수 있으면 모서리 모양("square"/"round"),
+    못 쓰면 None. Windows 10 1803(빌드 17134)부터 아크릴 효과가 있다.
+
+    Windows 10은 아크릴이 창을 늘 네모로 칠해서, _round_corners로 모서리를
+    잘라 내도 잘린 바깥에 네모난 흐림 자국이 남는다(직접 시험해서 확인함).
+    그래서 Windows 10에서는 OS 자체의 알림 센터처럼 각진 모서리로 두고,
+    OS가 둥근 모서리를 직접 그려 주는 Windows 11(빌드 22000~)만 둥글게 한다.
+    macOS는 아직 확인하지 않아서 예전 모양 그대로 둔다."""
+    if not _IS_WINDOWS:
+        return None
+    build = sys.getwindowsversion().build
+    if build < 17134:
+        return None
+    return "round" if build >= 22000 else "square"
+
+
+class _AccentPolicy(ctypes.Structure):
+    _fields_ = [("AccentState", ctypes.c_int), ("AccentFlags", ctypes.c_int),
+                ("GradientColor", ctypes.c_uint), ("AnimationId", ctypes.c_int)]
+
+
+class _CompositionAttrData(ctypes.Structure):
+    _fields_ = [("Attribute", ctypes.c_int), ("Data", ctypes.c_void_p), ("SizeOfData", ctypes.c_size_t)]
+
+
+_ACCENT_ENABLE_ACRYLICBLURBEHIND = 4
+_WCA_ACCENT_POLICY = 19
+_DWMWA_WINDOW_CORNER_PREFERENCE = 33
+_DWMWCP_ROUND = 2
+
+
+def _apply_glass(window: webview.Window, mode: str) -> None:
+    """창 뒤를 흐리게 비치게 한다(아크릴). transparent=True로 만든 창이라
+    WebView2 바탕은 이미 투명하고, 여기서 폼 바탕을 검정으로 칠하면 DWM이 그
+    부분을 "비어 있음"으로 보고 흐림을 보여 준다. 색은 아크릴 쪽(GradientColor)에
+    거의 넣지 않고 페이지의 CSS 바탕(반투명)으로 낸다 -- 그래야 테마를 바꿀 때
+    네이티브 쪽을 다시 손대지 않아도 된다.
+
+    SetWindowCompositionAttribute는 문서화되지 않은 API라 실패해도 앱이 멈추면
+    안 된다. 실패하면 창은 투명한 바탕에 CSS 반투명 패널만 남는다."""
+
+    def apply(*_args):
+        try:
+            from System.Drawing import Color  # pythonnet, Windows 전용
+
+            window.native.BackColor = Color.Black
+            hwnd = window.native.Handle.ToInt32()
+            policy = _AccentPolicy(_ACCENT_ENABLE_ACRYLICBLURBEHIND, 2, 0x01000000, 0)
+            data = _CompositionAttrData(
+                _WCA_ACCENT_POLICY, ctypes.cast(ctypes.pointer(policy), ctypes.c_void_p), ctypes.sizeof(policy)
+            )
+            ctypes.windll.user32.SetWindowCompositionAttribute(hwnd, ctypes.byref(data))
+            if mode == "round":
+                # Windows 11에서 OS가 둥근 모서리를 그리게 한다(Windows 10에서는 무시됨).
+                # 이 PC가 Windows 10이라 실제 모양은 아직 확인하지 못했다.
+                pref = ctypes.c_int(_DWMWCP_ROUND)
+                ctypes.windll.dwmapi.DwmSetWindowAttribute(
+                    hwnd, _DWMWA_WINDOW_CORNER_PREFERENCE, ctypes.byref(pref), ctypes.sizeof(pref)
+                )
+        except Exception:
+            pass
+
+    window.events.shown += apply
+
+
 def _system_prefers_dark() -> bool:
     """Windows "앱 모드"가 다크인지. WebView2 안의 CSS(prefers-color-scheme)도
     바로 이 설정을 따르기 때문에, 창 바탕색도 같은 기준으로 맞춘다. 작업표시줄
@@ -459,13 +527,19 @@ def _resolved_theme(theme: str) -> str:
     return "dark" if _system_prefers_dark() else "light"
 
 
-def _new_window(title: str, page: str, js_api, width: int, height: int, position: tuple) -> webview.Window:
-    """팝업들은 서로 완전히 독립적이다 -- 사용량/설정/계정 팝업을 전부
+def _new_window(
+    title: str, page: str, js_api, width: int, height: int, position: tuple, glass: Optional[str] = None
+) -> webview.Window:
+    """팝업들은 서로 완전히 독립적이다 -- 사용량 팝업과 스플래시를
     동시에 띄워둘 수 있고, 각자 따로 닫을 수 있다.
 
     창 바탕색(background_color)을 테마에 맞추는 이유: 페이지(HTML)가 다
     그려지기 전 아주 잠깐 네이티브 창의 바탕색이 보이는데, 다크 모드에서 이게
-    흰색이면 팝업을 열 때마다 하얗게 번쩍인다."""
+    흰색이면 팝업을 열 때마다 하얗게 번쩍인다.
+
+    glass는 _glass_mode()의 값이다. 주면 창 뒤가 흐리게 비치는 유리 창으로
+    만든다(_apply_glass). 이때는 페이지 바탕이 투명해야 해서 transparent=True로
+    만들고, 아크릴이 모서리 잘라 내기와 맞지 않아 _round_corners는 쓰지 않는다."""
     x, y = position
     background = _WINDOW_BG[_resolved_theme(Config.load().theme)]
     create_width, create_height = width, height
@@ -498,10 +572,13 @@ def _new_window(title: str, page: str, js_api, width: int, height: int, position
         # 만든다(왜 여기서 transparent=True를 못 믿는지는 그 함수의 설명
         # 참고). 다른 플랫폼은 아직 검증을 안 해봐서, 일단 예전 방식
         # 그대로 둔다.
-        transparent=not _IS_WINDOWS,
+        transparent=bool(glass) or not _IS_WINDOWS,
         background_color=background,
     )
-    _round_corners(window)
+    if glass:
+        _apply_glass(window, glass)
+    else:
+        _round_corners(window)
     _force_foreground(window)
     return window
 
@@ -638,13 +715,47 @@ def limit_label(limit: LimitInfo, lang: str) -> str:
     return i18n.t("limit.other", lang)
 
 
-def _usage_to_dict(usage: UsageData, lang: str) -> dict:
+def _ms(value: Optional[datetime]) -> Optional[int]:
+    return int(value.timestamp() * 1000) if value else None
+
+
+def _history_to_dict(lang: str, history_error: Optional[str]) -> dict:
+    """사용량 팝업의 "예상" 칸과 하루별 막대에 쓸 값. 기록을 읽지 못했거나
+    마지막 저장이 실패했으면 history_failed를 켜서, 화면이 "아직 기록이
+    없음"과 "기록에 문제가 있음"을 구분해 보여 줄 수 있게 한다."""
+    try:
+        history = UsageHistory(usage_history_path())
+        forecast = history.forecast("session")
+        daily = history.daily_usage("weekly_all")
+    except Exception:
+        return {"history_failed": True, "forecast": None, "daily": []}
+    forecast_dict = None
+    if forecast is not None:
+        forecast_dict = {
+            "label": i18n.t("limit.session", lang),
+            "reach_at": _ms(forecast.reach_at),
+            "resets_at": _ms(forecast.resets_at),
+            "blocked_minutes": int(forecast.blocked.total_seconds() // 60) if forecast.blocked else None,
+        }
+    return {
+        "history_failed": history_error is not None,
+        "forecast": forecast_dict,
+        "daily": [{"date": day.isoformat(), "value": value} for day, value in daily],
+    }
+
+
+def _usage_to_dict(usage: UsageData, lang: str, history: Optional[dict] = None) -> dict:
     """리셋 시각은 미리 문구로 만들지 않고 시각(epoch 밀리초) 그대로
     넘긴다 -- usage.html이 이걸로 "남은 시간"을 1분마다 다시 계산한다
-    (reset_status_text 설명 참고)."""
-    return {
+    (reset_status_text 설명 참고).
+
+    history(_history_to_dict)가 None이면 넣지 않는다. 화면은 이때 이전에 받은
+    예측·막대를 그대로 둔다(수동 새로고침의 반환값이 그런 경우다 -- 그 직전에
+    main이 push_usage_update로 기록까지 담아 이미 보내 준다)."""
+    data = {
         "limits": [
             {
+                "kind": limit.kind,
                 "label": limit_label(limit, lang),
                 "percent": limit.percent,
                 "reset_at": int(limit.resets_at.timestamp() * 1000) if limit.resets_at else None,
@@ -653,6 +764,9 @@ def _usage_to_dict(usage: UsageData, lang: str) -> dict:
         ],
         "fetched_at": int(usage.fetched_at.timestamp() * 1000),
     }
+    if history is not None:
+        data["history"] = history
+    return data
 
 
 # 사용량 팝업은 한도 개수만큼 줄을 쌓아서 그리기 때문에, 창을 처음 만들
@@ -661,12 +775,18 @@ def _usage_to_dict(usage: UsageData, lang: str) -> dict:
 # 배율(DPI)에 따라 몇 px씩 어긋나게 뜰 수 있어서, 최종 높이는 창이 뜬 뒤
 # usage.html의 fitWindowToContent()가 실제 내용 높이를 재서 맞춘다 -- 여기
 # 값은 "처음 뜰 때 크게 움찔거리지 않을 만큼 가까운 출발점"이면 충분하다.
-_USAGE_POPUP_BASE_HEIGHT = 110  # 실측: 헤더 71 + 위아래 여백 18 - 간격 하나 8 + 하단 "마지막 갱신" 줄 27 + 테두리 2
-_USAGE_POPUP_ROW_HEIGHT = 79  # 실측: 줄 하나 71px + 줄 사이 간격 8px
+# 세션·주간(전체)은 원형 게이지 두 개로 한 줄에 그리고, 나머지 한도(모델 전용
+# 주간 등)만 막대 줄로 쌓는다. BASE는 헤더 + 게이지 줄 + 하루별 막대 + 아래 줄,
+# ROW는 막대 줄 하나다. "예상" 칸은 있을 때만 생기므로 여기서는 빼고,
+# fitWindowToContent()가 맞춘다.
+_USAGE_POPUP_RING_COUNT = 2
+_USAGE_POPUP_BASE_HEIGHT = 410
+_USAGE_POPUP_ROW_HEIGHT = 56
 
 
 def _usage_popup_height(row_count: int) -> int:
-    return _USAGE_POPUP_BASE_HEIGHT + _USAGE_POPUP_ROW_HEIGHT * max(row_count, 1)
+    rows = max(row_count - _USAGE_POPUP_RING_COUNT, 0)
+    return _USAGE_POPUP_BASE_HEIGHT + _USAGE_POPUP_ROW_HEIGHT * rows
 
 
 class _UsageApi:
@@ -685,7 +805,7 @@ class _UsageApi:
 
     def __init__(
         self,
-        usage: UsageData,
+        usage: Optional[UsageData],
         refresh_fn: Optional[Callable[[], Optional[UsageData]]],
         close_fn: Callable[[], None],
         resize_fn: Callable[[float, float], None],
@@ -695,7 +815,18 @@ class _UsageApi:
         lang: str,
         theme: str,
         refresh_failed: bool,
+        glass: Optional[str] = None,
+        history_error: Optional[str] = None,
+        *,
+        settings: Optional["_SettingsApi"] = None,
+        account: Optional[AccountInfo] = None,
+        logged_out: bool = False,
+        on_switch: Optional[Callable[[], None]] = None,
+        on_logout: Optional[Callable[[], None]] = None,
+        screen: str = "usage",
     ):
+        self._glass = glass
+        self._history_error = history_error
         self._theme = theme
         self._refresh_failed = refresh_failed
         self._usage = usage
@@ -706,15 +837,62 @@ class _UsageApi:
         self._opacity = opacity
         self._opacity_fn = opacity_fn
         self._lang = lang
+        self._settings = settings
+        self._account = account
+        self._logged_out = logged_out
+        self._on_switch = on_switch
+        self._on_logout = on_logout
+        self._screen = screen
 
     def get_initial_data(self) -> dict:
-        return {
-            **_usage_to_dict(self._usage, self._lang),
+        data = {
+            "glass": self._glass,
             "opacity": self._opacity,
             "language": self._lang,
             "theme": self._theme,
             "refresh_failed": self._refresh_failed,
+            "logged_out": self._logged_out,
+            "screen": self._screen,
+            # 계정 정보를 아직 못 가져왔으면 None -- 화면은 제목 아래 계정 줄을 숨긴다.
+            "account": (
+                {"email": self._account.email, "name": self._account.name, "organization": self._account.organization}
+                if self._account else None
+            ),
+            "settings": self._settings.get_initial_data() if self._settings else None,
         }
+        # 로그아웃 상태나 시작 연결을 기다리는 중이면 보여 줄 사용량이 없다.
+        if self._usage is not None and not self._logged_out:
+            data.update(_usage_to_dict(self._usage, self._lang, _history_to_dict(self._lang, self._history_error)))
+        return data
+
+    def save_settings(self, payload: dict) -> Optional[dict]:
+        """설정 화면의 저장. 언어가 바뀌었으면 이 팝업의 언어도 바꾸고, 새 언어로
+        만든 사용량을 돌려준다 -- 한도 이름은 Python이 번역해서 보내므로, 화면
+        글자만 바꾸면 한도 이름만 예전 언어로 남아 한 화면에 두 언어가 섞인다."""
+        global _usage_popup_lang
+        if self._settings is None:
+            return None
+        self._settings.save(payload)
+        new_lang = self._settings.language
+        if new_lang == self._lang:
+            return None
+        self._lang = new_lang
+        _usage_popup_lang = new_lang
+        if self._usage is None or self._logged_out:
+            return None
+        return _usage_to_dict(self._usage, new_lang, _history_to_dict(new_lang, self._history_error))
+
+    def switch_account(self) -> None:
+        """계정 변경(로그아웃 상태에서는 로그인). 저장된 세션을 지우고 로그인
+        창을 띄운다 -- 화면이 메뉴 맨 위에 어느 계정인지 먼저 보여 주고, 메뉴를
+        연 뒤에 한 번 더 눌러야 불리므로 실수로 한 번 눌러 바로 로그아웃되지 않는다."""
+        if self._on_switch is not None:
+            self._on_switch()
+
+    def logout(self) -> None:
+        self._logged_out = True
+        if self._on_logout is not None:
+            self._on_logout()
 
     def refresh(self) -> Optional[dict]:
         if self._refresh_fn is None:
@@ -732,9 +910,9 @@ class _UsageApi:
         self._resize_fn(dw, dh)
 
     def resize_height_by(self, dh: float) -> None:
-        """드래그 손잡이가 아니라 투명도 스트립 토글이 쓰는 함수다 -- 왜
-        이걸 별도 경로로 분리해야 했는지는 _box_vertical_resizer 설명
-        참고."""
+        """드래그 손잡이가 아니라 내용에 맞춰 창 높이를 맞출 때(usage.html의
+        fitWindowToContent) 쓰는 함수다 -- 왜 이걸 별도 경로로 분리해야
+        했는지는 _box_vertical_resizer 설명 참고."""
         self._vertical_resize_fn(dh)
 
     def preview_opacity(self, percent: int) -> None:
@@ -828,7 +1006,7 @@ def _focus_or_create(key: str, create: Callable[[], webview.Window]) -> None:
 _usage_popup_lang = i18n.DEFAULT_LANGUAGE
 
 
-def push_usage_update(usage: UsageData) -> None:
+def push_usage_update(usage: UsageData, history_error: Optional[str] = None) -> None:
     """main.py가 백그라운드에서 사용량을 새로 가져오는 데 성공할 때마다
     호출한다. 이미 열려있는 사용량 팝업이 있으면 그 자리에서 바로 반영해서,
     사용자가 직접 새로고침 버튼을 눌러야만 최신 값이 보이는 상황을 막는다."""
@@ -836,7 +1014,8 @@ def push_usage_update(usage: UsageData) -> None:
         window = _singleton_windows.get("usage")
     if window is None:
         return
-    data = json.dumps(_usage_to_dict(usage, _usage_popup_lang))
+    lang = _usage_popup_lang
+    data = json.dumps(_usage_to_dict(usage, lang, _history_to_dict(lang, history_error)))
     try:
         window.evaluate_js(f"window.__pushUsage && window.__pushUsage({data})")
     except Exception:
@@ -859,30 +1038,65 @@ def push_refresh_failed() -> None:
         pass
 
 
+# 설정 화면·로그인 안내 화면으로 열 때의 처음 높이(짐작값). 실제 높이는 창이 뜬 뒤
+# usage.html의 fitWindowToContent()가 맞춘다.
+_USAGE_POPUP_OTHER_SCREEN_HEIGHT = 480
+
+
 def show_usage_popup(
-    usage: UsageData,
+    usage: Optional[UsageData],
     on_refresh: Optional[Callable[[], Optional[UsageData]]] = None,
     refresh_failed: bool = False,
+    history_error: Optional[str] = None,
+    *,
+    logged_out: bool = False,
+    account: Optional[AccountInfo] = None,
+    on_switch: Optional[Callable[[], None]] = None,
+    on_logout: Optional[Callable[[], None]] = None,
+    on_saved: Optional[Callable[[], None]] = None,
+    screen: str = "usage",
 ) -> None:
-    """on_refresh는 있는 경우, 새로고침 버튼을 눌렀을 때 인자 없이 호출되며
+    """사용량 팝업을 연다. 설정과 계정도 이 팝업 안에 있다(설정은 아래 줄 톱니로
+    바꾸는 화면, 계정은 제목 아래 이메일 메뉴). screen="settings"면 설정 화면으로
+    연다(트레이 메뉴 "설정"). 이미 열려 있으면 그 창을 앞으로 가져오고, 설정으로
+    열라고 했으면 화면만 바꾼다.
+
+    usage가 None이거나 logged_out이면 사용량 대신 로그인 안내(또는 연결 대기)
+    화면을 보여 준다.
+
+    on_refresh는 있는 경우, 새로고침 버튼을 눌렀을 때 인자 없이 호출되며
     새 데이터가 준비될 때까지 그 안에서 멈춰 있어도(block) 된다. 새로운
     UsageData를 반환하거나(실패 시 None) -- 여기서 멈춰 있어도 괜찮은 이유는
     pywebview가 js_api 호출을 자기 UI 스레드가 아닌 별도 스레드에서
-    실행해주기 때문이다."""
+    실행해주기 때문이다. on_saved는 설정을 저장한 직후 불린다."""
+    with _singleton_dict_lock:
+        existing = _singleton_windows.get("usage")
+    if existing is not None and screen == "settings":
+        try:
+            existing.evaluate_js("window.__showScreen && window.__showScreen('settings')")
+        except Exception:
+            pass
 
     def create() -> webview.Window:
         global _usage_popup_lang
         box: list = []
-        # 높이는 한도 개수(보통 2~3개)에 맞춰 정한다 -- 예전에는 링 게이지
-        # 카드 두 개 고정이라 360x340이었는데, 한도가 3개 이상인 계정에서는
-        # 그 방식으로는 너무 길어져서 한 줄짜리 막대 목록으로 바꿨다.
-        width, height = 360, _usage_popup_height(len(usage.limits))
+        # 높이는 한도 개수(보통 2~3개)에 맞춰 짐작한다. 처음 높이일 뿐이고,
+        # 창이 뜬 뒤 usage.html이 실제 내용 높이에 맞춘다.
+        if usage is not None and not logged_out and screen == "usage":
+            height = _usage_popup_height(len(usage.limits))
+        else:
+            height = _USAGE_POPUP_OTHER_SCREEN_HEIGHT
+        width = 360
         size = [width, height]
         config = Config.load()
         opacity = config.usage_popup_opacity
         lang = config.language
         _usage_popup_lang = lang
-        opacity_fn = _box_opacity_setter(box)
+        glass = _glass_mode()
+        # 유리 창의 투명도는 창 전체를 흐리게 하는 대신 CSS 바탕의 진하기로
+        # 낸다(usage.html). 창 전체 투명도(WS_EX_LAYERED)를 걸면 아크릴 흐림이
+        # 꺼지기 때문이다(직접 시험해서 확인함).
+        opacity_fn = (lambda percent: None) if glass else _box_opacity_setter(box)
         x, y, grow_upward = _position_near_tray(width, height)
         api = _UsageApi(
             usage,
@@ -895,10 +1109,19 @@ def show_usage_popup(
             lang,
             config.theme,
             refresh_failed,
+            glass,
+            history_error,
+            settings=_SettingsApi(config, on_saved),
+            account=account,
+            logged_out=logged_out,
+            on_switch=on_switch,
+            on_logout=on_logout,
+            screen=screen,
         )
-        window = _new_window(i18n.t("tray.tooltip_base", lang), "usage.html", api, width, height, (x, y))
+        window = _new_window(i18n.t("tray.tooltip_base", lang), "usage.html", api, width, height, (x, y), glass)
         box.append(window)
-        _apply_initial_opacity(window, opacity)
+        if not glass:
+            _apply_initial_opacity(window, opacity)
         return window
 
     _focus_or_create("usage", create)
@@ -918,17 +1141,12 @@ def _tray_style_previews() -> dict:
 
 
 class _SettingsApi:
-    def __init__(
-        self,
-        config: Config,
-        on_saved: Optional[Callable[[], None]],
-        close_fn: Callable[[], None],
-        resize_fn: Callable[[float, float], None],
-    ):
+    """설정 화면의 값 읽기·저장. 설정 화면은 사용량 팝업 안의 한 화면이라
+    창을 따로 갖지 않고, _UsageApi가 이 객체에 넘겨 쓴다."""
+
+    def __init__(self, config: Config, on_saved: Optional[Callable[[], None]]):
         self._config = config
         self._on_saved = on_saved
-        self._close_fn = close_fn
-        self._resize_fn = resize_fn
 
     def get_initial_data(self) -> dict:
         return {
@@ -944,6 +1162,10 @@ class _SettingsApi:
             "language": self._config.language,
             "language_options": i18n.LANGUAGE_NAMES,
             "theme": self._config.theme if self._config.theme in THEMES else DEFAULT_THEME,
+            "reset_alert_enabled": self._config.reset_alert_enabled,
+            # 투명도는 Windows에서만 동작한다(유리 창은 바탕 진하기, 아니면 창 전체 투명도).
+            "show_opacity": _IS_WINDOWS,
+            "opacity": self._config.usage_popup_opacity,
         }
 
     def save(self, payload: dict) -> None:
@@ -958,7 +1180,7 @@ class _SettingsApi:
         def mutate(config: Config) -> None:
             try:
                 # 상한 1일: 너무 큰 값(약 49.7일 초과)은 main.py 갱신 루프의 대기에서
-                # 오류가 나 조용히 60초 주기로 돌았다. settings.html도 같은 값으로 막는다.
+                # 오류가 나 조용히 60초 주기로 돌았다. 설정 화면(usage.html)은 목록의 값만 보낸다.
                 config.refresh_seconds = min(86400, max(5, int(payload.get("refresh_seconds", config.refresh_seconds))))
             except (TypeError, ValueError):
                 pass
@@ -969,10 +1191,12 @@ class _SettingsApi:
             theme = payload.get("theme")
             if theme in THEMES:
                 config.theme = theme
+            if isinstance(payload.get("reset_alert_enabled"), bool):
+                config.reset_alert_enabled = payload["reset_alert_enabled"]
 
         self._config = Config.modify(mutate)
         _push_theme_to_open_popups(self._config.theme)
-        # 설정 창은 값이 바뀔 때마다 바로 저장하는데(settings.html), 자동 실행 값이
+        # 설정 화면은 값이 바뀔 때마다 바로 저장하는데(usage.html), 자동 실행 값이
         # 함께 오지 않은 저장(예: 자동 실행 줄이 안 보이는 환경)에서는 레지스트리를
         # 건드리지 않는다 -- "값이 없음"을 "끄기"로 받아들이면 안 되기 때문이다.
         if _IS_WINDOWS and "autostart" in payload:
@@ -983,95 +1207,9 @@ class _SettingsApi:
         if self._on_saved is not None:
             self._on_saved()
 
-    def close(self) -> None:
-        self._close_fn()
-
-    def resize_by(self, dw: float, dh: float) -> None:
-        self._resize_fn(dw, dh)
-
-
-def show_settings_popup(on_saved: Optional[Callable[[], None]] = None) -> None:
-    """on_saved는 있는 경우, 저장에 성공한 직후 호출된다 -- main.py가 다음
-    예약된 갱신 시점까지 기다리지 않고 트레이 아이콘을 바로 새로고침할 수
-    있게 해준다."""
-
-    def create() -> webview.Window:
-        config = Config.load()
-        box: list = []
-        # 미니멀 레이아웃(두 그룹, 한 줄 = 한 항목, 줄당 46px)을 4개 언어로 그려서 잰
-        # 필요 높이(최대 407px) + 화면 배율 오차 여유. 항목을 추가하면 46px씩 늘리면 된다.
-        width, height = 340, 422
-        size = [width, height]
-        api = _SettingsApi(config, on_saved, _box_closer(box), _box_resizer(box, size))
-        window = _new_window(i18n.t("tray.settings", config.language), "settings.html", api, width, height, _position_centered(width, height))
-        box.append(window)
-        return window
-
-    _focus_or_create("settings", create)
-
-
-class _AccountApi:
-    def __init__(
-        self, account_info: Optional[AccountInfo], is_logged_out: bool, on_switch: Callable, on_logout: Callable,
-        close_fn: Callable[[], None], resize_fn: Callable[[float, float], None], lang: str,
-    ):
-        self._account_info = account_info
-        self._is_logged_out = is_logged_out
-        self._on_switch = on_switch
-        self._on_logout = on_logout
-        self._close_fn = close_fn
-        self._resize_fn = resize_fn
-        self._lang = lang
-
-    def get_initial_data(self) -> dict:
-        info = self._account_info
-        return {
-            "email": info.email if info else None,
-            "name": info.name if info else None,
-            "organization": info.organization if info else None,
-            "is_logged_out": self._is_logged_out,
-            "language": self._lang,
-            "theme": Config.load().theme,
-        }
-
-    def switch_account(self) -> None:
-        self._on_switch()
-
-    def logout(self) -> None:
-        self._on_logout()
-
-    def close(self) -> None:
-        self._close_fn()
-
-    def resize_by(self, dw: float, dh: float) -> None:
-        self._resize_fn(dw, dh)
-
-
-def show_account_popup(
-    account_info: Optional[AccountInfo], is_logged_out: bool, on_switch: Callable, on_logout: Callable
-) -> None:
-    """뭔가 되돌리기 어려운 동작을 하기 전에, 지금 어느 계정이 활성 상태인지
-    먼저 확인시켜준다 -- 아래 두 버튼 모두 저장된 세션을 지워버리기 때문에,
-    메뉴 클릭에 곧바로 반응해서 실행하는 대신 이 화면을 먼저 보여주면
-    실수로 누른 클릭 한 번 때문에 아무 경고도 없이 강제 로그아웃되는 상황을
-    막을 수 있다."""
-
-    def create() -> webview.Window:
-        box: list = []
-        # 이름/소속 조직까지 보여주도록 카드를 채우면서(13.x대 개선) 내용이
-        # 늘어나, 예전 높이(300)로는 스크롤이 생겼다 -- 헤드리스 렌더링으로
-        # 실측한 필요 높이(약 340)에 여유를 두고 350으로 키움.
-        width, height = 320, 350
-        size = [width, height]
-        lang = Config.load().language
-        api = _AccountApi(
-            account_info, is_logged_out, on_switch, on_logout, _box_closer(box), _box_resizer(box, size), lang
-        )
-        window = _new_window(i18n.t("tray.account", lang), "account.html", api, width, height, _position_centered(width, height))
-        box.append(window)
-        return window
-
-    _focus_or_create("account", create)
+    @property
+    def language(self) -> str:
+        return self._config.language
 
 
 class _SplashApi:

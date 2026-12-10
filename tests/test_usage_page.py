@@ -1,0 +1,290 @@
+"""사용량 팝업(assets/web/usage.html)을 실제 브라우저(Playwright의 Chromium)로
+띄워서 화면 동작을 확인한다. test_settings_page.py와 같은 방식으로, Python 쪽
+js_api 대신 가짜 window.pywebview.api를 페이지보다 먼저 넣고 pywebviewready를
+직접 일으킨다.
+
+특히 기록이 부족하거나 실패했을 때 가짜 값(0%, 엉뚱한 예측)을 보여 주지 않는지,
+갱신 실패와 "기록 없음"을 구분해 보여 주는지를 본다.
+
+Chromium이 필요하다: playwright install chromium
+"""
+
+import json
+from datetime import date, timedelta
+from pathlib import Path
+
+import pytest
+from playwright.sync_api import sync_playwright
+
+USAGE_PAGE = Path(__file__).parent.parent / "usage_widget" / "assets" / "web" / "usage.html"
+
+LIMITS = [
+    {"kind": "session", "label": "세션 (5시간)", "percent": 64, "reset_at": None},
+    {"kind": "weekly_all", "label": "주간 (전체)", "percent": 82, "reset_at": None},
+    {"kind": "weekly_scoped", "label": "주간 (Fable)", "percent": 45, "reset_at": None},
+]
+
+
+def _daily(values):
+    today = date(2026, 12, 10)
+    return [{"date": (today - timedelta(days=6 - i)).isoformat(), "value": v} for i, v in enumerate(values)]
+
+
+def _initial(history, glass=None, refresh_failed=False):
+    return {
+        "limits": LIMITS,
+        "fetched_at": 0,  # 페이지 안에서 Date.now()로 덮어쓴다
+        "history": history,
+        "glass": glass,
+        "opacity": 70,
+        "language": "ko",
+        "theme": "light",
+        "refresh_failed": refresh_failed,
+    }
+
+
+_FAKE_API = """
+window.__refreshResult = null;
+window.__resizeCalls = [];
+window.__closeCalls = 0;
+window.__switchCalls = 0;
+window.__refreshCalls = 0;
+window.__logoutCalls = 0;
+window.pywebview = {
+  api: {
+    get_initial_data: async () => ({ ...window.__initial, fetched_at: Date.now() - 60000 }),
+    refresh: async () => { window.__refreshCalls += 1; return window.__refreshResult; },
+    resize_height_by: (dh) => window.__resizeCalls.push(dh),
+    resize_by: () => {},
+    close: () => { window.__closeCalls += 1; },
+    switch_account: () => { window.__switchCalls += 1; },
+    logout: () => { window.__logoutCalls += 1; },
+  },
+};
+"""
+
+
+@pytest.fixture(scope="module")
+def browser():
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        yield browser
+        browser.close()
+
+
+@pytest.fixture
+def open_page(browser):
+    pages = []
+
+    def _open(initial, ready="document.querySelectorAll('.ring').length > 0"):
+        page = browser.new_page(viewport={"width": 360, "height": 410})
+        page.add_init_script(f"window.__initial = {json.dumps(initial)};" + _FAKE_API)
+        page.goto(USAGE_PAGE.as_uri())
+        page.evaluate("window.dispatchEvent(new Event('pywebviewready'))")
+        page.wait_for_function(ready)
+        pages.append(page)
+        return page
+
+    yield _open
+    for page in pages:
+        page.close()
+
+
+NO_HISTORY = {"history_failed": False, "forecast": None, "daily": _daily([None] * 7)}
+
+
+def test_session_and_weekly_are_rings_others_are_rows(open_page):
+    page = open_page(_initial(NO_HISTORY))
+    assert page.locator(".ring-name").all_inner_texts() == ["세션 (5시간)", "주간 (전체)"]
+    assert page.locator(".ring-num").all_inner_texts() == ["64%", "82%"]
+    assert page.locator(".row-label").all_inner_texts() == ["주간 (Fable)"]
+
+
+def test_no_history_shows_collecting_note_not_zero_bars(open_page):
+    page = open_page(_initial(NO_HISTORY))
+    assert not page.locator("#forecast").is_visible(), "예측할 기록이 없는데 예상 칸이 보인다"
+    assert page.locator("#bars .none").count() == 7, "기록 없는 날이 점선 칸이 아니다"
+    note = page.locator("#chart-note")
+    assert note.is_visible() and "모으는 중" in note.inner_text()
+
+
+def test_forecast_and_daily_bars(open_page):
+    history = {
+        "history_failed": False,
+        "forecast": {"label": "세션 (5시간)", "reach_at": 0, "resets_at": 0, "blocked_minutes": 30},
+        "daily": _daily([12, None, 6, 52, 64, 58, 47]),
+    }
+    page = open_page(_initial(history))
+    assert page.locator("#forecast").is_visible()
+    assert "세션 (5시간) 한도 도달" in page.locator("#fc-main").inner_text()
+    assert "약 30분 동안 못 씀" in page.locator("#fc-sub").inner_text()
+    assert page.locator("#bars .none").count() == 1
+    assert page.locator("#bars .today").count() == 1
+    assert page.locator(".days span").last.inner_text() == "오늘"
+    assert not page.locator("#chart-note").is_visible()
+
+
+def test_history_failure_is_shown_differently_from_empty(open_page):
+    page = open_page(_initial({"history_failed": True, "forecast": None, "daily": []}))
+    note = page.locator("#chart-note")
+    assert note.is_visible()
+    assert "저장하지 못했어요" in note.inner_text()
+    assert "failed" in note.get_attribute("class")
+
+
+def test_refresh_failure_shows_retry_and_recovers(open_page):
+    page = open_page(_initial(NO_HISTORY))
+    assert "1분 전 갱신" in page.locator("#foot-text").inner_text()
+    assert page.locator("#btn-refresh").is_visible()
+
+    page.click("#btn-refresh")  # 가짜 refresh()가 null -> 실패
+    page.wait_for_function("document.getElementById('foot').classList.contains('failed')")
+    assert "갱신 실패" in page.locator("#foot-text").inner_text()
+    assert page.locator("#btn-retry").is_visible()
+    assert not page.locator("#btn-refresh").is_visible()
+
+    page.evaluate(f"window.__refreshResult = {{ limits: {json.dumps(LIMITS)}, fetched_at: Date.now() }}")
+    page.click("#btn-retry")
+    page.wait_for_function("!document.getElementById('foot').classList.contains('failed')")
+    assert "방금 전 갱신" in page.locator("#foot-text").inner_text()
+    # 수동 새로고침 결과에는 기록이 없으므로, 그 전에 받은 막대가 지워지면 안 된다.
+    assert page.locator("#bars .none").count() == 7
+
+
+def test_opened_after_failed_refresh_shows_failure(open_page):
+    page = open_page(_initial(NO_HISTORY, refresh_failed=True))
+    assert page.locator("#btn-retry").is_visible()
+
+
+def test_close_button_only_when_pinned(open_page):
+    page = open_page(_initial(NO_HISTORY))
+    assert not page.locator("#btn-close").is_visible()
+    page.click("#btn-pin")
+    assert page.locator("#btn-close").is_visible()
+    page.click("#btn-close")
+    assert page.evaluate("window.__closeCalls") == 1
+
+
+def test_glass_uses_opacity_as_background_strength(open_page):
+    page = open_page(_initial(NO_HISTORY, glass="square"))
+    classes = page.evaluate("document.documentElement.className")
+    assert "glass" in classes and "glass-square" in classes
+    alpha = float(page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--panel-alpha')"))
+    assert 0.35 < alpha < 0.9, "투명도 70%가 바탕 진하기로 바뀌지 않았다"
+
+
+def test_no_glass_keeps_solid_background(open_page):
+    page = open_page(_initial(NO_HISTORY))
+    assert "glass" not in page.evaluate("document.documentElement.className")
+    alpha = page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--panel-alpha')").strip()
+    assert alpha == "1"
+
+
+def test_window_is_fitted_to_content(open_page):
+    page = open_page(_initial(NO_HISTORY))
+    page.wait_for_function("window.__resizeCalls.length > 0")
+    page.wait_for_timeout(300)
+    # 창 크기 변경은 늦게 반영되므로, 처음 열 때 두 번 요청하면 같은 차이가 두 번 더해진다.
+    assert page.evaluate("window.__resizeCalls.length") == 1, "처음 열 때 높이 맞춤을 여러 번 요청했다"
+    delta = page.evaluate("window.__resizeCalls[0]")
+    page.set_viewport_size({"width": 360, "height": 410 + int(delta)})
+    content = page.evaluate("[document.getElementById('content').scrollHeight, document.getElementById('content').clientHeight]")
+    assert content[0] <= content[1] + 1, "맞춘 높이에서도 내용이 넘친다"
+
+
+ACCOUNT = {"email": "someone.with.a.very.long.address@example-company.com", "name": "홍길동", "organization": "Example Org"}
+_OUT_READY = "!document.getElementById('scr-out').hidden"
+
+
+def test_account_line_and_menu(open_page):
+    page = open_page({**_initial(NO_HISTORY), "account": ACCOUNT})
+    who = page.locator("#who")
+    assert who.is_visible()
+    assert page.locator("#who-text").inner_text() == ACCOUNT["email"]
+    # 긴 이메일은 줄을 넘기지 않고 말줄임으로 자른다.
+    assert page.eval_on_selector("#who-text", "el => el.scrollWidth > el.clientWidth")
+    assert not page.locator("#acct-menu").is_visible()
+    who.click()
+    assert page.locator("#acct-menu").is_visible()
+    assert page.locator("#acct-name").inner_text() == "홍길동"
+    assert page.locator("#acct-email").inner_text() == ACCOUNT["email"]
+    assert page.locator("#acct-org").inner_text() == "조직: Example Org"
+
+
+def test_click_outside_menu_closes_only_menu(open_page):
+    page = open_page({**_initial(NO_HISTORY), "account": ACCOUNT})
+    page.click("#who")
+    page.click("#btn-refresh")
+    assert not page.locator("#acct-menu").is_visible()
+    # 메뉴를 닫는 클릭이 새로고침까지 누르면 안 된다.
+    assert page.evaluate("window.__refreshCalls") == 0
+    assert page.evaluate("window.__closeCalls") == 0
+
+
+def test_switch_account_from_menu(open_page):
+    page = open_page({**_initial(NO_HISTORY), "account": ACCOUNT})
+    page.click("#who")
+    page.click("#btn-switch")
+    assert page.evaluate("[window.__switchCalls, window.__closeCalls]") == [1, 1]
+
+
+def test_logout_from_menu_shows_login_screen(open_page):
+    page = open_page({**_initial(NO_HISTORY), "account": ACCOUNT})
+    page.click("#who")
+    page.click("#btn-logout")
+    assert page.evaluate("window.__logoutCalls") == 1
+    assert page.locator("#scr-out").is_visible()
+    assert page.locator("#out-title").inner_text() == "로그인이 필요해요"
+    assert page.locator("#btn-login").is_visible()
+    assert page.evaluate("window.__closeCalls") == 0
+
+
+def test_no_account_hides_email_line(open_page):
+    page = open_page(_initial(NO_HISTORY))
+    assert not page.locator("#who").is_visible()
+
+
+def test_logged_out_opens_login_screen(open_page):
+    initial = {**_initial(NO_HISTORY), "limits": [], "logged_out": True}
+    page = open_page(initial, ready=_OUT_READY)
+    assert page.locator("#out-title").inner_text() == "로그인이 필요해요"
+    assert page.locator("#out-foot-text").inner_text() == "로그아웃됨"
+    page.click("#btn-login")
+    assert page.evaluate("[window.__switchCalls, window.__closeCalls]") == [1, 1]
+
+
+def test_waiting_shows_connecting_then_usage_arrives(open_page):
+    initial = {**_initial(NO_HISTORY), "limits": []}
+    page = open_page(initial, ready=_OUT_READY)
+    assert page.locator("#out-title").inner_text() == "연결하는 중이에요"
+    assert not page.locator("#btn-login").is_visible()
+    page.evaluate(f"window.__pushUsage({json.dumps({'limits': LIMITS, 'history': NO_HISTORY})})")
+    assert page.locator("#scr-usage").is_visible()
+    assert page.locator(".ring").count() == 2
+
+
+def test_back_from_settings_goes_to_login_screen_when_logged_out(open_page):
+    initial = {**_initial(NO_HISTORY), "limits": [], "logged_out": True, "screen": "settings", "settings": _SETTINGS}
+    page = open_page(initial, ready="!document.getElementById('scr-set').hidden")
+    page.click("#btn-back")
+    assert page.locator("#scr-out").is_visible()
+
+
+_SETTINGS = {
+    "theme": "light", "language": "ko", "refresh_seconds": 60, "tray_icon_style": "donut",
+    "style_labels": {"donut": "도넛 게이지"}, "style_previews": {}, "language_options": {"ko": "한국어"},
+    "show_autostart": False, "autostart_enabled": False, "reset_alert_enabled": True,
+    "show_opacity": False, "opacity": 100,
+}
+
+
+def test_short_screen_shrinks_window(open_page):
+    # 본문이 창 높이만큼 늘어나 있어서, 예전엔 내용이 적은 화면도 창이 줄지 않고 아래가 비었다.
+    initial = {**_initial(NO_HISTORY), "limits": [], "logged_out": True}
+    page = open_page(initial, ready=_OUT_READY)
+    page.wait_for_function("window.__resizeCalls.length > 0")
+    delta = page.evaluate("window.__resizeCalls[0]")
+    assert delta < -40, "내용보다 큰 창이 줄어들지 않았다"
+    page.set_viewport_size({"width": 360, "height": 410 + int(delta)})
+    body = page.evaluate("(() => { const b = document.querySelector('#scr-out .scr-body'); return [b.scrollHeight, b.clientHeight]; })()")
+    assert body[0] <= body[1] + 1, "줄인 높이에서 내용이 잘린다"
