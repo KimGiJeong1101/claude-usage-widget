@@ -46,34 +46,34 @@ Session (5-hour) usage always shows in the tray icon, with session and weekly % 
 </td>
 <td width="33%" valign="top">
 
-### 📑 Independent, multiple popups
-Open the usage / settings / account popups at the same time. Opening the same one again brings the existing window forward instead of stacking a new one.
+### 📈 Forecast · this week's usage
+Shows roughly when you'll hit the limit at your current pace, plus bars for each day this week. It's computed from history recorded while the app runs; when there isn't enough yet, it says it's still collecting instead of showing made-up numbers.
 
 </td>
 <td width="33%" valign="top">
 
-### 📌 Pin a popup open
-By default a popup closes as soon as it loses focus (you click elsewhere); the pin button keeps it open.
+### 🔔 Limit reset alert
+When a limit you had used 80% or more of resets, you get a "you can use it again" notification. You can turn it off in Settings.
 
 </td>
 </tr>
 <tr>
 <td width="33%" valign="top">
 
-### 🔄 Instant refresh
-One button fetches the latest data immediately, and background auto-refresh results also reflect live in any popup that's already open.
+### 🗂️ All in one window
+Settings open from the gear at the bottom of the popup, and your account from the email under the title — all inside the same window.
 
 </td>
 <td width="33%" valign="top">
 
-### 📏 Resizable popups
-Drag the handle in the bottom-right corner to resize any of the three popups.
+### 📌 Pin a popup open
+By default the popup closes when you click elsewhere or move the mouse away; the pin button keeps it open, and a close button appears while pinned.
 
 </td>
 <td width="33%" valign="top">
 
-### 💧 Adjustable opacity
-Usage popup only — fades the whole window (text included) to whatever translucency you set with a slider.
+### 💧 Frosted glass window
+On Windows 10 and later the popup is a glass window that softly blurs what's behind it. Set its strength with Opacity in Settings — text always stays crisp.
 
 </td>
 </tr>
@@ -87,7 +87,7 @@ Donut gauge / battery / bar / number / dual bars (session + weekly at once) — 
 <td width="33%" valign="top">
 
 ### 🔑 Account management
-Check who's signed in, switch accounts, or log out (logging out fully pauses tracking).
+Click the email under the popup title to see your account and switch accounts or log out (logging out fully pauses tracking).
 
 </td>
 <td width="33%" valign="top">
@@ -130,6 +130,12 @@ Supports 한국어 / English / 日本語 / 中文(简体). Switch instantly in S
 Detects if it's already running and quits quietly after letting you know, instead of ending up with several tray icons.
 
 </td>
+<td width="33%" valign="top">
+
+### 🔄 Instant refresh · resizing
+"Refresh" at the bottom of the popup fetches the latest data immediately, and background auto-refresh results show up in an open popup right away. Drag the bottom-right handle to resize.
+
+</td>
 </tr>
 </table>
 
@@ -143,11 +149,11 @@ Detects if it's already running and quits quietly after letting you know, instea
 <tr>
 <td align="center" width="50%">
 <img src="docs/screenshot.png" width="300" alt="Usage popup"><br>
-<sub>Usage popup — opens near the taskbar/tray icon, and closes automatically when you click elsewhere unless pinned with 📌</sub>
+<sub>Usage popup — opens near the tray icon, and closes automatically when you click elsewhere or move the mouse away unless pinned with 📌</sub>
 </td>
 <td align="center" width="50%">
-<img src="docs/screenshot-opacity.png" width="300" alt="Opacity control"><br>
-<sub>Opacity slider — the whole window turns translucent enough to see what's behind it</sub>
+<img src="docs/screenshot-dark.png" width="300" alt="Usage popup in dark theme"><br>
+<sub>Dark theme — on Windows 10 and later the window is frosted glass that blurs what's behind it</sub>
 </td>
 </tr>
 </table>
@@ -157,12 +163,12 @@ Detects if it's already running and quits quietly after letting you know, instea
 <table>
 <tr>
 <td align="center" width="50%">
-<img src="docs/screenshot-settings.png" width="260" alt="Settings popup"><br>
-<sub>Settings — language / auto-refresh interval / tray icon style / launch at startup</sub>
+<img src="docs/screenshot-settings.png" width="260" alt="Settings screen"><br>
+<sub>Settings — opened from the gear in the same window. Language / theme / tray icon / (Windows) opacity / auto-refresh interval / (Windows) launch at startup / limit reset alert</sub>
 </td>
 <td align="center" width="50%">
-<img src="docs/screenshot-account.png" width="260" alt="Account popup"><br>
-<sub>Account — check sign-in status / switch / log out</sub>
+<img src="docs/screenshot-account.png" width="260" alt="Account menu"><br>
+<sub>Account — click the email under the title for account info and switch account / log out</sub>
 </td>
 </tr>
 </table>
@@ -218,12 +224,14 @@ A brief loading screen appears right after launch; the first time, a login windo
 
 | Action | Result |
 | --- | --- |
-| Left-click | Opens the session/weekly usage % and reset-time popup (appears near the taskbar/tray icon, closes automatically when you click elsewhere) |
-| 💧 / 📌 / ⟳ on the popup | Expand the opacity slider / pin the popup open / refresh immediately |
-| Bottom-right handle on a popup | Drag to resize |
-| Right-click → Open | Same as left-click — opens the usage popup |
-| Right-click → Settings | Language, auto-refresh interval, tray icon style, and (Windows) launch-at-startup |
-| Right-click → Account | Check who's signed in, switch accounts (re-login), or log out |
+| Left-click | Opens the usage popup: session/weekly usage %, reset times, forecast, and daily usage this week (appears near the tray icon, closes automatically when you click elsewhere or move the mouse away) |
+| 📌 on the popup | Pin the popup open; a close button appears while pinned |
+| "Refresh" at the bottom of the popup | Refresh immediately; if it fails, it turns into a "Retry" button |
+| Gear at the bottom of the popup | Open the settings screen in the same window; it doesn't close when you click elsewhere |
+| Email under the popup title | Account info (name, email, organization) and switch account (re-login) / log out |
+| Bottom-right handle on the popup | Drag to resize |
+| Right-click → Open | Same as left-click — opens the usage popup. When logged out, it shows a log-in screen |
+| Right-click → Settings | Opens the usage popup on the settings screen: language, theme, tray icon style, (Windows) opacity, auto-refresh interval (1/5/15/30/60 min), (Windows) launch at startup, limit reset alert |
 | Right-click → Current version: vX.Y.Z | Click to check for updates right there — a notification if you're current, an in-place update on Windows if not, or the download page otherwise |
 | Right-click → Quit | Fully exits the widget |
 
@@ -253,12 +261,13 @@ flowchart TB
         Tray["Tray icon\n(pystray)"]
         Refresh["Background refresh thread\n(every N seconds)"]
         UpdateLoop["Update-check thread\n(every 6 hours)"]
-        Popups["3 popups\nusage · settings · account\n(pywebview)"]
+        Popups["Usage popup\nusage · settings · account screens\n(pywebview)"]
     end
 
     subgraph LocalData["Local per-user data folder"]
         Config[("config.json\nsettings")]
         Session[("session_state.json\nlogin session cookie")]
+        History[("usage_history.sqlite3\nusage history (8 days)")]
     end
 
     subgraph External["External"]
@@ -275,6 +284,8 @@ flowchart TB
     Session --> Refresh
     Refresh -- "headless browser context" --> ClaudeAPI
     Refresh --> Tray
+    Refresh -- "records each fetch" --> History
+    History -- "forecast · daily usage" --> Popups
     UpdateLoop --> GitHub
     UpdateLoop -- "new version found" --> Tray
 ```
@@ -340,16 +351,28 @@ different crash found in real use. More detail below.
 - The popup UI is built with [`pywebview`](https://pywebview.flowrl.com/) — each popup window hosts the
   OS's built-in webview (WebView2 on Windows, WKWebView on macOS) and is drawn
   with HTML/CSS/JS on top of it, while the tray/login/settings/auto-start logic
-  stays plain Python. Fully rounded corners on Windows are done by clipping the
-  native window with the `SetWindowRgn` Win32 API (the usual transparent-background
-  approach left visible artifacts around the corners).
+  stays plain Python. Settings and the account menu aren't separate windows —
+  they live inside the usage popup as a screen (settings) and a menu (account).
+- On Windows 10 and later the window background is made transparent and acrylic
+  blur is turned on with `SetWindowCompositionAttribute`, so the popup is frosted
+  glass over whatever is behind it. Acrylic leaves a square blur halo when combined
+  with `SetWindowRgn` corner clipping, so Windows 10 keeps square corners and
+  Windows 11 uses the rounded corners the OS draws. Where glass isn't available
+  (macOS, older Windows) the window stays opaque with `SetWindowRgn` rounded corners.
 - Frameless windows have no OS resize border, so resizing a popup calls
   `window.resize()` directly from Python by however far you dragged the
   bottom-right handle.
-- The usage popup's opacity isn't CSS `opacity` — it's real alpha blending over
-  the *entire* window (text included) via Windows' `WS_EX_LAYERED` +
-  `SetLayeredWindowAttributes` APIs, so the whole window fades together like one
-  sheet of glass, not just the card backgrounds.
+- On the glass window, the Opacity setting controls how strong the background is
+  (text stays crisp), because making the whole window translucent with
+  `WS_EX_LAYERED` turns acrylic blur off. On Windows without glass, it still fades
+  the entire window (text included) via `WS_EX_LAYERED` + `SetLayeredWindowAttributes`.
+- The forecast and daily usage come from history stored in a local SQLite file
+  (`usage_history.sqlite3`, kept for 8 days) every time usage is fetched. The
+  forecast is when the session (5-hour) limit would reach 100% if it keeps rising
+  at its pace over the last 60 minutes; it's hidden when there's less than 10
+  minutes of history, usage isn't rising, or the limit won't be reached before it
+  resets. The reset alert fires when a limit that was at 80% or more drops by 20
+  points or more (treated as a reset).
 - Update checks compare the running version against the latest GitHub Releases
   tag, so no separate update server is needed. The tray menu's "current version"
   item is always visible; clicking it checks immediately (just a notification if
@@ -386,8 +409,8 @@ different crash found in real use. More detail below.
   (`assets/web/i18n.js`) — kept in sync by hand since the web layer can't import
   a Python module. Tray menu labels are callables re-evaluated every time the
   menu is about to be shown, so a language change in Settings takes effect on the
-  next right-click with no restart; a popup that's already open needs to be
-  reopened to pick up the new language.
+  next right-click with no restart, and the usage popup that holds the settings
+  screen switches to the new language on the spot.
 - The short notification right after launch is implemented via `pystray`'s
   `icon.run(setup=...)` callback — it only fires once the icon has actually been
   registered in the tray, avoiding a `notify()` call before there's anything to
@@ -422,10 +445,11 @@ different crash found in real use. More detail below.
 ```
 usage_widget/
 ├─ main.py              # Entry point — tray icon, background threads, menu callbacks
-├─ webui.py              # pywebview window creation/positioning/js_api bridge (shared by all 4 popups)
+├─ webui.py              # pywebview window creation/positioning/glass window/js_api bridge (usage popup · splash)
 ├─ fetcher.py            # Calls the claude.ai unofficial API (headless Playwright)
 ├─ auth.py               # First-time login (real Chrome) + saves the session cookie
 ├─ config.py             # Loads/saves settings (config.json)
+├─ usage_history.py      # Stores usage history (SQLite) · forecast · daily usage
 ├─ i18n.py               # Tray/notification translation table (ko/en/ja/zh-CN)
 ├─ tray_icon.py          # Renders the tray icon image (Pillow, 5 styles)
 ├─ self_update.py        # Downloads/stages/relaunches for auto-update
@@ -434,9 +458,10 @@ usage_widget/
 ├─ autostart.py          # Registers Windows launch-at-startup (registry)
 ├─ paths.py              # Per-OS local data folder paths
 └─ assets/
-   ├─ web/               # The 4 popups (HTML/CSS/JS)
-   │  ├─ usage.html / settings.html / account.html / splash.html
-   │  ├─ common.css / common.js    # Shared styling · resize grip
+   ├─ web/               # Popup screens (HTML/CSS/JS)
+   │  ├─ usage.html        # Usage popup (usage · settings · log-in screens, account menu)
+   │  ├─ splash.html       # Startup loading screen
+   │  ├─ common.css / common.js    # Shared styling · resize grip · theme · glass strength
    │  └─ i18n.js                    # Popup-side translation table (separate from i18n.py, synced by hand)
    └─ fonts/             # Pretendard (bundled font)
 

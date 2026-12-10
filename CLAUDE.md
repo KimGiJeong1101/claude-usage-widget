@@ -44,9 +44,11 @@ Windows·macOS 데스크톱 위젯. 혼자 개발하는 공개 저장소다.
 | 재로그인 | relogin | |
 | 갱신 / 새로고침 | refresh | 자동 _refresh_loop, 수동 _manual_refresh |
 | 한도 알림 | limit alert | 80·90% 기준 |
-| 팝업 | popup | 사용량·설정·계정·스플래시 |
+| 한도 리셋 알림 | reset alert | 80% 이상 썼던 한도가 리셋되면 |
+| 사용량 기록 / 소진 예측 | usage history / forecast | UsageHistory, usage_history.sqlite3 |
+| 팝업 | popup | 사용량 팝업(사용량·설정·로그인 안내 화면, 계정 메뉴)과 스플래시 |
 | 트레이 아이콘 스타일 | tray_icon_style | donut, battery, bar, big_number, dual_bar |
-| 투명도 | opacity | 사용량 팝업만 |
+| 투명도 | opacity | 유리 창이면 바탕 진하기, 아니면 창 전체 투명도. Windows만 |
 | 업데이트 확인 / 자동 업데이트 | update_check / self_update | 확인만 하는 쪽과 실제 교체하는 쪽을 나눔 |
 
 ## 하지 말아야 할 것

@@ -62,7 +62,8 @@ python -m usage_widget.main
 | Linux | `~/.local/share/ClaudeUsageWidget/` |
 
 이 폴더 안 `session_state.json`(로그인 세션), `config.json`(갱신 주기/트레이 아이콘
-스타일 등)은 저장소 바깥, PC별 로컬 파일이라 git으로 옮겨지지 않습니다. 새 PC에서는
+스타일 등), `usage_history.sqlite3`(소진 예측·하루별 사용량에 쓰는 사용량 기록, 8일
+보관)은 저장소 바깥, PC별 로컬 파일이라 git으로 옮겨지지 않습니다. 새 PC에서는
 그냥 4번처럼 다시 로그인하면 됩니다.
 
 ## 6. 기획/진행 메모 (`notes/`)
@@ -84,10 +85,17 @@ git clone <notes 저장소 URL> notes
 
 ## 7. 웹 UI(팝업) 수정 시 팁
 
-팝업 3개(`usage_widget/assets/web/usage.html`, `settings.html`, `account.html`)는
-pywebview 창 없이 **브라우저에서 그냥 파일을 직접 열어도** 레이아웃/스타일은
-바로 확인할 수 있습니다 (단, `window.pywebview.api` 호출 부분은 당연히 동작하지
-않으므로 데이터는 안 채워집니다). 레이아웃/색상만 빠르게 확인할 때 유용합니다.
+팝업 화면은 두 파일입니다. `usage_widget/assets/web/usage.html`은 사용량 팝업으로,
+사용량·설정·로그인 안내 화면 3개와 계정 메뉴가 한 파일에 있습니다.
+`splash.html`은 시작 로딩 화면입니다. pywebview 창 없이 **브라우저에서 그냥 파일을
+직접 열어도** 레이아웃/스타일은 바로 확인할 수 있습니다 (단, `window.pywebview.api`
+호출 부분은 당연히 동작하지 않으므로 데이터는 안 채워집니다). 레이아웃/색상만
+빠르게 확인할 때 유용합니다.
+
+화면 동작(화면 전환, 저장 실패 표시, 창 높이 맞춤 등)은 `tests/test_usage_page.py`,
+`tests/test_settings_page.py`, `tests/test_splash_page.py`처럼 가짜
+`window.pywebview.api`를 페이지보다 먼저 넣어 Playwright로 띄우는 화면 테스트로
+확인합니다. 화면을 고치면 이 테스트를 같이 고치거나 추가하세요.
 
 전체 동작(파이썬 ↔ JS 연결 포함)을 확인하려면 4번처럼 앱을 실제로 띄워서 트레이
 아이콘을 클릭해봐야 합니다.
@@ -103,8 +111,10 @@ pip install -e ".[test]"
 pytest tests/ -v
 ```
 
-실제 Chrome/Playwright를 띄우지 않고 가짜(fake) 객체로 대체해서 돌아가므로
-빠르고(수 초), 로그인 세션이나 인터넷 연결 없이도 실행됩니다. 동시성 관련
+실제 Chrome과 claude.ai 대신 가짜(fake) 객체로 대체해서 돌아가므로 빠르고(수 초),
+로그인 세션이나 인터넷 연결 없이도 실행됩니다. 단 화면 테스트(`test_*_page.py`)는
+Playwright의 번들 Chromium으로 HTML을 띄우므로 3번의 `playwright install chromium`이
+되어 있어야 합니다. 동시성 관련
 코드(`fetcher.py`, `auth.py`, `webui.py`의 락/싱글턴 로직, `config.py`의
 저장 방식)를 고칠 때는 관련 테스트를 꼭 같이 돌려보고, 새로운 버그를
 고쳤다면 그 버그가 재발하지 않는지 지켜주는 테스트도 하나 추가하는 걸
@@ -176,5 +186,6 @@ cd ..
 - **팝업이 하나도 안 뜨고 조용히 실패함**: 콘솔에 찍히는 에러를 먼저 확인하세요 —
   `python -m usage_widget.main`을 터미널에서 직접 실행하면(트레이로 안 내려가고)
   스택 트레이스가 그대로 보입니다.
-- **Windows에서 팝업 모서리가 각지게 보임**: WebView2 런타임이 오래됐거나 없는
-  환경일 수 있습니다. Windows 업데이트를 확인하세요.
+- **Windows 10에서 팝업 모서리가 각지게 보임**: 반투명 유리 창(아크릴)일 때는
+  일부러 각지게 둡니다 — 둥글게 잘라 내면 모서리 바깥에 네모난 흐림 자국이 남기
+  때문입니다(`webui.py`의 `_glass_mode`). Windows 11은 OS가 둥근 모서리를 그려 줍니다.
