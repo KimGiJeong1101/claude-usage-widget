@@ -776,12 +776,13 @@ def _usage_to_dict(usage: UsageData, lang: str, history: Optional[dict] = None) 
 # usage.html의 fitWindowToContent()가 실제 내용 높이를 재서 맞춘다 -- 여기
 # 값은 "처음 뜰 때 크게 움찔거리지 않을 만큼 가까운 출발점"이면 충분하다.
 # 세션·주간(전체)은 원형 게이지 두 개로 한 줄에 그리고, 나머지 한도(모델 전용
-# 주간 등)만 막대 줄로 쌓는다. BASE는 헤더 + 게이지 줄 + 하루별 막대 + 아래 줄,
-# ROW는 막대 줄 하나다. "예상" 칸은 있을 때만 생기므로 여기서는 빼고,
-# fitWindowToContent()가 맞춘다.
+# 주간 등)만 막대 줄로 쌓는다. BASE는 헤더 + 게이지 카드 + 하루별 막대 카드 +
+# 아래 줄, ROW는 모델별 한도 카드 안의 줄 하나다(2026-12-10 카드 구성으로 바꾸며
+# 다시 잼: 모델별 한도 0개 394, 1개 479, 2개 549 -- 흔한 1개 구성에 딱 맞춘다).
+# "예상" 칸은 있을 때만 생기므로 여기서는 빼고, fitWindowToContent()가 맞춘다.
 _USAGE_POPUP_RING_COUNT = 2
 _USAGE_POPUP_BASE_HEIGHT = 410
-_USAGE_POPUP_ROW_HEIGHT = 56
+_USAGE_POPUP_ROW_HEIGHT = 70
 
 
 def _usage_popup_height(row_count: int) -> int:

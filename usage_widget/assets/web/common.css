@@ -467,6 +467,94 @@ html.v2 .v2-btn svg {
   width: 16px;
   height: 16px;
 }
+
+/* ---- 유리 카드(.card) ----
+   내용 덩어리(게이지, 한도, 예상, 막대, 설정 묶음)를 하나씩 둥근 카드로 띄운다.
+   위·왼쪽은 밝게, 아래·오른쪽은 어둡게 빛나는 안쪽 테두리와 옅은 그림자로
+   떠 있는 유리 조각처럼 보이게 한다. 유리를 못 쓰는 창(불투명)에서는 옅은
+   색과 테두리만으로 구분한다. 동그란 헤더 버튼(.v2-btn.round)도 같은 모양이다. */
+html.v2 {
+  --card-fill: #ffffff;
+  --card-edge: rgba(0, 0, 0, 0.06);
+  --card-hi: transparent;
+  --card-lo: transparent;
+  --card-shadow: rgba(0, 0, 0, 0.06);
+}
+:root[data-theme="dark"].v2 {
+  --card-fill: #26272c;
+  --card-edge: rgba(255, 255, 255, 0.06);
+  --card-shadow: rgba(0, 0, 0, 0.3);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]).v2 {
+    --card-fill: #26272c;
+    --card-edge: rgba(255, 255, 255, 0.06);
+    --card-shadow: rgba(0, 0, 0, 0.3);
+  }
+}
+html.v2.glass {
+  --card-fill: linear-gradient(145deg, rgba(255, 255, 255, 0.46), rgba(255, 255, 255, 0.16));
+  --card-edge: rgba(255, 255, 255, 0.55);
+  --card-hi: rgba(255, 255, 255, 0.75);
+  --card-lo: rgba(0, 0, 0, 0.10);
+  --card-shadow: rgba(0, 0, 0, 0.12);
+}
+:root[data-theme="dark"].v2.glass {
+  --card-fill: linear-gradient(145deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.04));
+  --card-edge: rgba(255, 255, 255, 0.18);
+  --card-hi: rgba(255, 255, 255, 0.28);
+  --card-lo: rgba(0, 0, 0, 0.35);
+  --card-shadow: rgba(0, 0, 0, 0.30);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]).v2.glass {
+    --card-fill: linear-gradient(145deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.04));
+    --card-edge: rgba(255, 255, 255, 0.18);
+    --card-hi: rgba(255, 255, 255, 0.28);
+    --card-lo: rgba(0, 0, 0, 0.35);
+    --card-shadow: rgba(0, 0, 0, 0.30);
+  }
+}
+html.v2 .card,
+html.v2 .v2-btn.round {
+  background: var(--card-fill);
+  border: 1px solid var(--card-edge);
+  box-shadow: inset 1.5px 1.5px 0 var(--card-hi), inset -1px -1px 0 var(--card-lo), 0 6px 18px var(--card-shadow);
+}
+html.v2 .card {
+  border-radius: 20px;
+}
+html.v2 .v2-btn.round {
+  border-radius: 50%;
+}
+/* 카드 밖 창 바탕에 바로 놓인 글자(.on-glass)는 뒤 화면 색을 그대로 받아서, 라이트
+   테마를 어두운 화면 위에 띄우면 묻혔다. 테마 반대색의 옅은 번짐을 깔아 읽히게 한다. */
+html.v2.glass .on-glass {
+  text-shadow: 0 0 6px rgba(255, 255, 255, 0.85), 0 0 2px rgba(255, 255, 255, 0.9);
+}
+:root[data-theme="dark"].v2.glass .on-glass {
+  text-shadow: 0 0 6px rgba(0, 0, 0, 0.7), 0 0 2px rgba(0, 0, 0, 0.8);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]).v2.glass .on-glass {
+    text-shadow: 0 0 6px rgba(0, 0, 0, 0.7), 0 0 2px rgba(0, 0, 0, 0.8);
+  }
+}
+html.v2.glass .on-glass svg {
+  filter: drop-shadow(0 0 3px rgba(255, 255, 255, 0.9));
+}
+:root[data-theme="dark"].v2.glass .on-glass svg {
+  filter: drop-shadow(0 0 3px rgba(0, 0, 0, 0.8));
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]).v2.glass .on-glass svg {
+    filter: drop-shadow(0 0 3px rgba(0, 0, 0, 0.8));
+  }
+}
+html.v2 .v2-btn.round:hover {
+  background: var(--card-fill);
+  filter: brightness(1.06);
+}
 html.v2 .v2-link {
   border: 0;
   background: transparent;

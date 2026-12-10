@@ -73,11 +73,12 @@ window.__applyTheme = applyTheme;
 // 유리 창(html.glass)의 진하기. 설정의 투명도(40~100%)를 바탕의 불투명도로
 // 바꾼다 -- 100%여도 아주 살짝 비치게 두고, 40%면 뒤가 꽤 비친다. 글자는 늘
 // 또렷하다. 사용량 팝업과 스플래시가 같이 쓴다.
-// 가장 옅을 때도 55%: 그보다 옅으면 어두운 화면 위에서 흰 바탕이 유리가 아니라
-// 탁한 회색으로 보였다. 시안(D안)의 62%가 투명도 50% 근처에 온다.
-function applyGlassOpacity(percent) {
+// low·high는 투명도 40%·100%일 때의 바탕 진하기. 기본값(55~92%)은 바탕 위에 바로
+// 글자를 놓는 화면(스플래시)용이다 -- 그보다 옅으면 어두운 화면 위에서 흰 바탕이
+// 탁한 회색으로 보였다. 내용이 유리 카드 위에 있는 사용량 팝업은 더 옅게 쓴다.
+function applyGlassOpacity(percent, low = 0.55, high = 0.92) {
   const p = Math.min(100, Math.max(40, percent ?? 100));
-  const alpha = 0.55 + ((p - 40) / 60) * 0.37;
+  const alpha = low + ((p - 40) / 60) * (high - low);
   document.documentElement.style.setProperty("--panel-alpha", alpha.toFixed(3));
 }
 
