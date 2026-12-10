@@ -70,6 +70,15 @@ function applyTheme(theme) {
 }
 window.__applyTheme = applyTheme;
 
+// 유리 창(html.glass)의 진하기. 설정의 투명도(40~100%)를 바탕의 불투명도로
+// 바꾼다 -- 100%여도 아주 살짝 비치게 두고, 40%면 뒤가 꽤 비친다. 글자는 늘
+// 또렷하다. 사용량 팝업과 스플래시가 같이 쓴다.
+function applyGlassOpacity(percent) {
+  const p = Math.min(100, Math.max(40, percent ?? 100));
+  const alpha = 0.35 + ((p - 40) / 60) * 0.55;
+  document.documentElement.style.setProperty("--panel-alpha", alpha.toFixed(3));
+}
+
 // 안전장치: 어떤 이유로든 Python 쪽 응답이 늦거나 안 오면(applyTheme이 안
 // 불리면) 팝업이 영영 안 보이는 일은 없어야 하므로, 일정 시간 뒤에는 무조건
 // 보여준다. 이 경우엔 Windows 앱 모드 기준 색으로 보인다(예전 동작과 같음).

@@ -1218,11 +1218,14 @@ class _SplashApi:
     이 창은 몇 초밖에 살지 않으므로, 다른 팝업들과 달리 도중에 Config를
     다시 확인할 필요가 없다."""
 
-    def __init__(self, lang: str):
+    def __init__(self, lang: str, glass: Optional[str]):
         self._lang = lang
+        self._glass = glass
 
     def get_language(self) -> dict:
-        return {"language": self._lang, "theme": Config.load().theme}
+        config = Config.load()
+        # 유리 진하기는 사용량 팝업과 같은 투명도 설정을 따른다(splash.html).
+        return {"language": self._lang, "theme": config.theme, "glass": self._glass, "opacity": config.usage_popup_opacity}
 
 
 def show_splash(lang: str) -> webview.Window:
@@ -1233,8 +1236,10 @@ def show_splash(lang: str) -> webview.Window:
     않는다(_focus_or_create 참고) -- main.py가 필요한 참조를 직접 하나만
     들고 있다가, 시작 과정이 끝나면 스스로 닫는다."""
     width, height = 260, 220
+    glass = _glass_mode()
     window = _new_window(
-        "Claude Usage Widget", "splash.html", _SplashApi(lang), width, height, _position_centered(width, height)
+        "Claude Usage Widget", "splash.html", _SplashApi(lang, glass), width, height,
+        _position_centered(width, height), glass,
     )
     return window
 
