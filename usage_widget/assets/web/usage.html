@@ -67,8 +67,10 @@
   .retry { font: inherit; font-weight: 600; border: 1px solid var(--card-border); border-radius: 6px; padding: 3px 8px; background: transparent; color: var(--accent); cursor: pointer; }
   .retry[hidden], html.v2 .v2-btn[hidden], #btn-refresh[hidden] { display: none; }
   .js-pin.pinned { color: var(--accent); }
-  .foot .gear { margin-left: auto; width: 26px; height: 26px; }
-  .foot .gear svg { width: 15px; height: 15px; }
+  /* 톱니는 보조 글자 색이 아니라 본문 색으로 -- 유리 바탕이 옅어져도 묻히지 않게. */
+  .foot .gear { margin-left: auto; width: 28px; height: 28px; color: var(--text); opacity: 0.72; }
+  .foot .gear:hover { opacity: 1; }
+  .foot .gear svg { width: 17px; height: 17px; }
 
   /* 한 창 안에서 바꿔 보여 주는 화면 세 개: 사용량 / 설정 / 로그인 안내.
      각 화면은 머리줄, 스크롤되는 본문(.scr-body), 아래 줄로 이뤄진다. */
@@ -115,6 +117,11 @@
   .set-hint { font-size: 11px; color: var(--muted); }
   .set-row select { flex: none; width: 132px; border-color: transparent; background-color: var(--hover); padding-top: 5px; padding-bottom: 5px; }
   .set-row input[type="range"] { flex: none; width: 110px; }
+  .set-row input[type="number"] {
+    flex: none; width: 84px; text-align: right; border-color: transparent; background-color: var(--hover);
+    padding: 5px 8px;
+  }
+  .set-row .unit { flex: none; font-size: 12px; color: var(--muted); }
   .opacity-value { flex: none; width: 34px; text-align: right; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
   .style-preview { width: 22px; height: 22px; flex: none; }
   .style-preview[hidden] { display: none; }
@@ -201,9 +208,9 @@
       <button class="v2-link" id="btn-refresh"></button>
       <button class="retry" id="btn-retry" hidden data-i18n="usage.retry">다시 시도</button>
       <button class="v2-btn gear js-gear" title="설정" data-i18n-title="usage.settings_tooltip">
-        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
-          <circle cx="8" cy="8" r="2"/>
-          <path d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M3.4 12.6l1.1-1.1M11.5 4.5l1.1-1.1"/>
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round">
+          <path d="M13.13 6.68 L14.91 6.86 L14.91 9.14 L13.13 9.32 L12.56 10.70 L13.69 12.08 L12.08 13.69 L10.70 12.56 L9.32 13.13 L9.14 14.91 L6.86 14.91 L6.68 13.13 L5.30 12.56 L3.92 13.69 L2.31 12.08 L3.44 10.70 L2.87 9.32 L1.09 9.14 L1.09 6.86 L2.87 6.68 L3.44 5.30 L2.31 3.92 L3.92 2.31 L5.30 3.44 L6.68 2.87 L6.86 1.09 L9.14 1.09 L9.32 2.87 L10.70 3.44 L12.08 2.31 L13.69 3.92 L12.56 5.30 Z"/>
+          <circle cx="8" cy="8" r="2.2"/>
         </svg>
       </button>
     </div>
@@ -254,6 +261,12 @@
           <span class="set-name" data-i18n="settings.refresh_interval_label">자동갱신 주기</span>
           <select id="interval-select"></select>
         </div>
+        <!-- "직접 입력"을 골랐을 때만 보인다. -->
+        <div class="set-row" id="interval-custom-row" hidden>
+          <label class="set-name" for="interval-custom" data-i18n="settings.interval_custom_label">갱신 간격(초)</label>
+          <input type="number" id="interval-custom" min="5" max="86400" step="1">
+          <span class="unit" data-i18n="settings.seconds_unit">초</span>
+        </div>
         <div class="set-row" id="autostart-row" hidden>
           <label class="set-name" for="autostart" data-i18n="settings.autostart_label">PC 시작 시 자동 실행</label>
           <input type="checkbox" class="switch" id="autostart">
@@ -300,9 +313,9 @@
     <div class="foot">
       <span class="foot-text" id="out-foot-text"></span>
       <button class="v2-btn gear js-gear" title="설정" data-i18n-title="usage.settings_tooltip">
-        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
-          <circle cx="8" cy="8" r="2"/>
-          <path d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M3.4 12.6l1.1-1.1M11.5 4.5l1.1-1.1"/>
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round">
+          <path d="M13.13 6.68 L14.91 6.86 L14.91 9.14 L13.13 9.32 L12.56 10.70 L13.69 12.08 L12.08 13.69 L10.70 12.56 L9.32 13.13 L9.14 14.91 L6.86 14.91 L6.68 13.13 L5.30 12.56 L3.92 13.69 L2.31 12.08 L3.44 10.70 L2.87 9.32 L1.09 9.14 L1.09 6.86 L2.87 6.68 L3.44 5.30 L2.31 3.92 L3.92 2.31 L5.30 3.44 L6.68 2.87 L6.86 1.09 L9.14 1.09 L9.32 2.87 L10.70 3.44 L12.08 2.31 L13.69 3.92 L12.56 5.30 Z"/>
+          <circle cx="8" cy="8" r="2.2"/>
         </svg>
       </button>
     </div>
@@ -733,9 +746,13 @@
   const opacityInput = document.getElementById("opacity");
   const autosaveHint = document.getElementById("autosave-hint");
   const stylePreview = document.getElementById("style-preview");
-  // 고를 수 있는 자동갱신 주기(초). 예전 숫자 입력칸에서 저장해 둔 값이 이 목록에
-  // 없으면 그 값도 목록에 한 줄 더 넣어서, 열기만 했는데 값이 바뀌지 않게 한다.
-  const INTERVAL_CHOICES = [60, 300, 900, 1800, 3600];
+  // 고를 수 있는 자동갱신 주기(초). 목록에 없는 값은 맨 끝 "직접 입력"으로 초를
+  // 넣는다. 저장해 둔 값이 목록에 없으면 "직접 입력"을 고른 상태로 연다.
+  const INTERVAL_CHOICES = [10, 30, 60, 300, 900, 1800, 3600];
+  const CUSTOM = "custom";
+  const intervalCustomRow = document.getElementById("interval-custom-row");
+  const intervalCustom = document.getElementById("interval-custom");
+  let customSeconds = 60;
   let showAutostart = false;
   let stylePreviews = {};
 
@@ -747,7 +764,9 @@
 
   function relabelSettings() {
     for (const opt of styleSelect.options) opt.textContent = trayStyleLabel(lang, opt.value);
-    for (const opt of intervalSelect.options) opt.textContent = intervalLabel(Number(opt.value));
+    for (const opt of intervalSelect.options) {
+      opt.textContent = opt.value === CUSTOM ? i18nText(lang, "settings.interval_custom") : intervalLabel(Number(opt.value));
+    }
   }
 
   function paintStylePreview() {
@@ -765,9 +784,12 @@
     for (const [code, label] of Object.entries(s.language_options || {})) languageSelect.add(new Option(label, code));
     languageSelect.value = s.language;
     const seconds = Number(s.refresh_seconds);
-    const choices = INTERVAL_CHOICES.includes(seconds) ? INTERVAL_CHOICES : [...INTERVAL_CHOICES, seconds].sort((a, b) => a - b);
-    for (const value of choices) intervalSelect.add(new Option(intervalLabel(value), String(value)));
-    intervalSelect.value = String(seconds);
+    for (const value of INTERVAL_CHOICES) intervalSelect.add(new Option(intervalLabel(value), String(value)));
+    intervalSelect.add(new Option(i18nText(lang, "settings.interval_custom"), CUSTOM));
+    customSeconds = seconds;
+    intervalCustom.value = seconds;
+    intervalSelect.value = INTERVAL_CHOICES.includes(seconds) ? String(seconds) : CUSTOM;
+    intervalCustomRow.hidden = intervalSelect.value !== CUSTOM;
     showAutostart = !!s.show_autostart;
     document.getElementById("autostart-row").hidden = !showAutostart;
     autostartCheckbox.checked = !!s.autostart_enabled;
@@ -781,7 +803,7 @@
   // Python 쪽(_SettingsApi.save)이 파일의 최신 값 위에 이 화면 담당 필드만 덮어쓴다.
   async function saveNow(includeAutostart = false) {
     const payload = {
-      refresh_seconds: Number(intervalSelect.value),
+      refresh_seconds: intervalSelect.value === CUSTOM ? customSeconds : Number(intervalSelect.value),
       tray_icon_style: styleSelect.value,
       language: languageSelect.value,
       theme: themeSelect.value,
@@ -836,7 +858,32 @@
     paintStylePreview();
     saveNow();
   });
-  intervalSelect.addEventListener("change", () => saveNow());
+  // "직접 입력"을 고르면 입력칸만 보여 주고, 저장은 초를 넣은 뒤에 한다.
+  intervalSelect.addEventListener("change", () => {
+    const custom = intervalSelect.value === CUSTOM;
+    intervalCustomRow.hidden = !custom;
+    scheduleFit();
+    if (custom) intervalCustom.focus();
+    else saveNow();
+  });
+  // 한 글자 칠 때마다 저장하면 "6"(6초) 같은 중간값이 저장되므로, 입력칸을 벗어나거나
+  // 엔터를 쳤을 때 한 번만 저장한다. 5초~1일 범위로 맞추고(webui.py의 save()와 같은
+  // 범위), 비었거나 이상한 값이면 마지막 정상 값으로 되돌린다.
+  intervalCustom.addEventListener("change", () => {
+    const value = parseInt(intervalCustom.value, 10);
+    if (!Number.isFinite(value) || value <= 0) {
+      intervalCustom.value = customSeconds;
+      return;
+    }
+    customSeconds = Math.min(86400, Math.max(5, value));
+    intervalCustom.value = customSeconds;
+    saveNow();
+  });
+  intervalCustom.addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter") intervalCustom.blur();
+  });
+  // 숫자 칸 안에서 드래그해 글자를 고를 때 창 전체가 끌려가지 않게 한다(easy_drag).
+  intervalCustom.addEventListener("mousedown", (ev) => ev.stopPropagation());
   resetAlertCheckbox.addEventListener("change", () => saveNow());
   autostartCheckbox.addEventListener("change", () => saveNow(true));
 

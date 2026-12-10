@@ -180,20 +180,52 @@ def test_language_change_relabels_screen_and_repaints_usage(page):
 
 def test_interval_is_chosen_from_list(page):
     options = page.eval_on_selector_all("#interval-select option", "els => els.map(e => e.value)")
-    assert options == ["60", "300", "900", "1800", "3600"]
+    assert options == ["10", "30", "60", "300", "900", "1800", "3600", "custom"]
+    assert page.locator("#interval-select option[value='30']").inner_text() == "30초"
+    assert not page.locator("#interval-custom-row").is_visible()
     page.select_option("#interval-select", "900")
     page.wait_for_function("window.__saveCalls > 0")
     assert page.evaluate("window.__lastPayload.refresh_seconds") == 900
 
 
-def test_saved_custom_interval_is_kept_as_extra_option(open_page):
+def test_custom_interval_in_seconds(page):
+    # "직접 입력"을 고르기만 해서는 저장하지 않고, 초를 넣은 뒤에 저장한다.
+    page.select_option("#interval-select", "custom")
+    assert page.locator("#interval-custom-row").is_visible()
+    page.wait_for_timeout(200)
+    assert page.evaluate("window.__saveCalls") == 0
+    page.fill("#interval-custom", "45")
+    page.press("#interval-custom", "Enter")
+    page.wait_for_function("window.__saveCalls > 0")
+    assert page.evaluate("window.__lastPayload.refresh_seconds") == 45
+
+
+def test_custom_interval_is_capped_and_bad_input_reverts(page):
+    # 파이썬(webui.py)도 5초~1일로 막지만, 화면 숫자가 따로 놀지 않게 입력칸도 맞춘다.
+    page.select_option("#interval-select", "custom")
+    page.fill("#interval-custom", "5000000")
+    page.press("#interval-custom", "Enter")
+    page.wait_for_function("window.__saveCalls > 0")
+    assert page.input_value("#interval-custom") == "86400"
+    assert page.evaluate("window.__lastPayload.refresh_seconds") == 86400
+
+    calls = page.evaluate("window.__saveCalls")
+    page.fill("#interval-custom", "")
+    page.press("#interval-custom", "Enter")
+    page.wait_for_timeout(200)
+    assert page.input_value("#interval-custom") == "86400"
+    assert page.evaluate("window.__saveCalls") == calls
+
+
+def test_saved_value_outside_list_opens_as_custom(open_page):
     # 예전 숫자 입력칸에서 저장해 둔 값(예: 120초)이 목록에 없다고 바뀌면 안 된다.
     page = open_page(_initial(refresh_seconds=120))
-    options = page.eval_on_selector_all("#interval-select option", "els => els.map(e => e.value)")
-    assert options == ["60", "120", "300", "900", "1800", "3600"]
-    assert page.input_value("#interval-select") == "120"
-    page = open_page(_initial(refresh_seconds=45))
-    assert page.locator("#interval-select option:checked").inner_text() == "45초"
+    assert page.input_value("#interval-select") == "custom"
+    assert page.locator("#interval-custom-row").is_visible()
+    assert page.input_value("#interval-custom") == "120"
+    # 다른 설정을 바꿔 저장해도 120초가 그대로 간다.
+    _change_theme(page, "dark")
+    assert page.evaluate("window.__lastPayload.refresh_seconds") == 120
 
 
 def test_reset_alert_switch_is_saved(page):

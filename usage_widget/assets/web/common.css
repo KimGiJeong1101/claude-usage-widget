@@ -382,16 +382,44 @@ html.v2 .panel {
 html.v2 .panel::before {
   display: none;
 }
-html.v2.glass .panel {
-  border-color: rgba(255, 255, 255, 0.35);
+/* 유리일 때만 쓰는 색(시안 D안): 반투명 바탕 위에서도 읽히게 보조 글자는 더
+   진하게, 게이지·막대 바탕과 구분선은 반투명하게. 테두리와 위쪽의 옅은 빛
+   그라데이션, 안쪽 윗선으로 유리판 가장자리 느낌을 낸다. */
+html.v2.glass {
+  --muted: #4f4f57;
+  --track: rgba(0, 0, 0, 0.09);
+  --card-border: rgba(0, 0, 0, 0.08);
+  --hover-soft: rgba(255, 255, 255, 0.35);
+  --glass-edge: rgba(255, 255, 255, 0.7);
+  --glass-sheen: rgba(255, 255, 255, 0.22);
 }
-:root[data-theme="dark"].v2.glass .panel {
-  border-color: rgba(255, 255, 255, 0.10);
+:root[data-theme="dark"].v2.glass {
+  --muted: #b9b9c0;
+  --track: rgba(255, 255, 255, 0.13);
+  --card-border: rgba(255, 255, 255, 0.10);
+  --hover-soft: rgba(255, 255, 255, 0.05);
+  --glass-edge: rgba(255, 255, 255, 0.14);
+  --glass-sheen: rgba(255, 255, 255, 0.06);
 }
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]).v2.glass .panel {
-    border-color: rgba(255, 255, 255, 0.10);
+  :root:not([data-theme="light"]).v2.glass {
+    --muted: #b9b9c0;
+    --track: rgba(255, 255, 255, 0.13);
+    --card-border: rgba(255, 255, 255, 0.10);
+    --hover-soft: rgba(255, 255, 255, 0.05);
+    --glass-edge: rgba(255, 255, 255, 0.14);
+    --glass-sheen: rgba(255, 255, 255, 0.06);
   }
+}
+html.v2.glass .panel {
+  background:
+    linear-gradient(180deg, var(--glass-sheen), transparent 45%),
+    rgba(var(--panel-rgb), var(--panel-alpha));
+  border-color: var(--glass-edge);
+  box-shadow: inset 0 1px 0 var(--glass-edge);
+}
+html.v2.glass .resize-grip {
+  color: var(--text);
 }
 /* Windows 10은 아크릴 흐림이 창을 네모로 칠해서 모서리를 각지게 둔다.
    Windows 11은 OS가 둥글게 그려 주는 모서리(약 8px)에 맞춘다. */

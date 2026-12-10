@@ -231,7 +231,7 @@ A brief loading screen appears right after launch; the first time, a login windo
 | Email under the popup title | Account info (name, email, organization) and switch account (re-login) / log out |
 | Bottom-right handle on the popup | Drag to resize |
 | Right-click → Open | Same as left-click — opens the usage popup. When logged out, it shows a log-in screen |
-| Right-click → Settings | Opens the usage popup on the settings screen: language, theme, tray icon style, (Windows) opacity, auto-refresh interval (1/5/15/30/60 min), (Windows) launch at startup, limit reset alert |
+| Right-click → Settings | Opens the usage popup on the settings screen: language, theme, tray icon style, (Windows) opacity, auto-refresh interval (pick from 10 sec to 60 min, or enter seconds), (Windows) launch at startup, limit reset alert |
 | Right-click → Current version: vX.Y.Z | Click to check for updates right there — a notification if you're current, an in-place update on Windows if not, or the download page otherwise |
 | Right-click → Quit | Fully exits the widget |
 
